@@ -1,9 +1,23 @@
-name: Deploy Landing Page to GitHub Pages
+name: Deploy Landing Page and Browser App to GitHub Pages
 
 on:
   push:
     branches: [main]
-    paths: [landing/**, docs/screenshots/**, resources/icon.png, resources/favicon.png]
+    paths:
+      - landing/**
+      - docs/screenshots/**
+      - resources/icon.png
+      - resources/favicon.png
+      # The browser app at /FactorySim/app/
+      - src/**
+      - python/factorysim/**
+      - index.html
+      - vite.config.ts
+      - vite.web.config.ts
+      - package.json
+      - package-lock.json
+      - scripts/build-web-engine.py
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -24,11 +38,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+
+      - name: Build the browser app (engine runs in the page via Pyodide)
+        run: npm run build:web
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+
       - name: Prepare site assets
         run: |
           mkdir -p landing/resources landing/docs/screenshots
           cp resources/icon.png resources/favicon.png landing/resources/
           cp docs/screenshots/*.png landing/docs/screenshots/
+          cp -r dist/web landing/app
 
       - name: Setup Pages
         uses: actions/configure-pages@v4

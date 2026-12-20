@@ -9,11 +9,17 @@ A SimPy-based discrete event simulation platform that stays synchronized with yo
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Website](https://img.shields.io/badge/website-factorysim-informational)](https://adrisandeoca-coder.github.io/FactorySim/)
 
-**[⬇ Download the installer](https://github.com/adrisandeoca-coder/FactorySim/releases/latest)** · **[Website](https://adrisandeoca-coder.github.io/FactorySim/)** · **[Getting started](docs/getting-started.md)**
+**[▶ Try it in your browser](https://adrisandeoca-coder.github.io/FactorySim/app/)** · **[⬇ Download the installer](https://github.com/adrisandeoca-coder/FactorySim/releases/latest)** · **[Website](https://adrisandeoca-coder.github.io/FactorySim/)** · **[Getting started](docs/getting-started.md)**
 
 <p align="center">
   <img src="docs/screenshots/1-dashboard.png" alt="Dashboard — OEE, throughput, and bottleneck analysis" width="800"/>
 </p>
+
+## Try it in your browser
+
+**[adrisandeoca-coder.github.io/FactorySim/app](https://adrisandeoca-coder.github.io/FactorySim/app/)** opens the Flow Line in 3D. Press **Run simulation** and the same SimPy engine runs inside the page (via [Pyodide](https://pyodide.org)), then the shift plays back in 3D with the results. Nothing to install, and no data leaves your browser. The first visit loads about 30 MB (Python, numpy, scipy); after that it is cached. Works best in desktop Chrome, Edge or Firefox.
+
+The desktop app adds what a browser can't do: saving models and runs to disk, Excel/CSV import, and live MQTT/OPC UA connections.
 
 ## Download and run
 

@@ -77,3 +77,4 @@ Desktop.ini
 # TypeScript
 *.tsbuildinfo
 python-runtime
+web-public/engine.zip
