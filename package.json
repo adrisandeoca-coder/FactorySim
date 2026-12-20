@@ -18,7 +18,9 @@
     "test:python": "cd python && python -m pytest",
     "lint": "eslint src --ext .ts,.tsx",
     "typecheck": "tsc --noEmit",
-    "prepare:python": "python scripts/prepare-python-runtime.py"
+    "prepare:python": "python scripts/prepare-python-runtime.py",
+    "build:web": "python scripts/build-web-engine.py && tsc && vite build --config vite.web.config.ts",
+    "preview:web": "vite preview --config vite.web.config.ts --outDir dist/web --port 4173"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",
