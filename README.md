@@ -4,9 +4,36 @@
 
 A SimPy-based discrete event simulation platform that stays synchronized with your real factory floor.
 
+[![Latest release](https://img.shields.io/github/v/release/adrisandeoca-coder/FactorySim?label=download)](https://github.com/adrisandeoca-coder/FactorySim/releases/latest)
+[![CI](https://github.com/adrisandeoca-coder/FactorySim/actions/workflows/ci.yml/badge.svg)](https://github.com/adrisandeoca-coder/FactorySim/actions/workflows/ci.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![Website](https://img.shields.io/badge/website-factorysim-informational)](https://adrisandeoca-coder.github.io/FactorySim/)
+
+**[⬇ Download the installer](https://github.com/adrisandeoca-coder/FactorySim/releases/latest)** · **[Website](https://adrisandeoca-coder.github.io/FactorySim/)** · **[Getting started](docs/getting-started.md)**
+
 <p align="center">
   <img src="docs/screenshots/1-dashboard.png" alt="Dashboard — OEE, throughput, and bottleneck analysis" width="800"/>
 </p>
+
+## Download and run
+
+No Python, Node.js or command line needed. Each installer bundles its own Python simulation engine.
+
+| Your computer | Download from the [latest release](https://github.com/adrisandeoca-coder/FactorySim/releases/latest) |
+|---|---|
+| Windows 10/11 (64-bit) | `FactorySim-Setup-<version>.exe` |
+| Mac with Apple Silicon (M1 or newer) | `FactorySim-<version>-mac-arm64.dmg` |
+| Linux (x64) | `FactorySim-<version>-linux-x86_64.AppImage` |
+
+**First launch.** The installers are not code-signed yet, so your system will ask once:
+
+- **Windows:** "Windows protected your PC" → **More info** → **Run anyway**.
+- **macOS:** open the `.dmg`, drag FactorySim to Applications, then right-click it → **Open**. On recent macOS, use System Settings → Privacy & Security → **Open Anyway**.
+- **Linux:** `chmod +x FactorySim-*.AppImage`, then run it.
+
+Then open a template (Simple Flow Line is a good start), press **Run**, and read the plain-language summary of what your line produced and where the bottleneck is.
+
+Intel Mac? There is no installer yet. [Build from source](#build-from-source-developers), or [open an issue](https://github.com/adrisandeoca-coder/FactorySim/issues) so we know you need one.
 
 ## Features
 
@@ -48,13 +75,15 @@ A SimPy-based discrete event simulation platform that stays synchronized with yo
 | Database | SQLite (better-sqlite3) |
 | Styling | Tailwind CSS |
 
-## Prerequisites
+## Build from source (developers)
+
+Only needed to change FactorySim itself; to use it, [download the installer](#download-and-run).
+
+### Prerequisites
 
 - **Node.js** 18+ and npm
 - **Python** 3.11+
 - **pip** (Python package manager)
-
-## Installation
 
 ### 1. Clone and enter the project
 
@@ -85,14 +114,23 @@ npm run dev
 
 This will start both the React development server and Electron.
 
-### 5. Build for production
+### 5. Build an installer
 
 ```bash
+python scripts/prepare-python-runtime.py   # bundles Python for this OS (add --target win for Windows from any OS)
 npm run build
-npm run package
+npx electron-builder --publish never       # or: npm run package:win / package:mac / package:linux
 ```
 
-The packaged application will be in the `release/` directory.
+The installer will be in the `release/` directory. To check that its bundled Python runs a simulation:
+
+```bash
+python scripts/smoke-test-runtime.py release/linux-unpacked/resources/python-runtime/bin/python3 release/linux-unpacked/resources/python
+```
+
+### Publishing a release
+
+Push a version tag (for example `git tag v1.3.0 && git push origin v1.3.0`). The Release workflow builds the Windows, macOS and Linux installers, runs a simulation through each one's bundled Python, and publishes them on the Releases page.
 
 ## Project Structure
 
