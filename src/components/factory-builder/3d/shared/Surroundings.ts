@@ -443,12 +443,15 @@ function mergeStatic(root: THREE.Group): THREE.Group {
 }
 
 /** Camera position that frames the layout across its long axis (aisle side). */
-export function frameLayout(info: LayoutInfo, fovDeg: number): { target: THREE.Vector3; position: THREE.Vector3 } {
+export function frameLayout(info: LayoutInfo, fovDeg: number, aspect = 1.6): { target: THREE.Vector3; position: THREE.Vector3 } {
   const { bounds } = occupancy(info);
   const cx = (bounds.x0 + bounds.x1) / 2, cz = (bounds.z0 + bounds.z1) / 2;
   const w = bounds.x1 - bounds.x0, d = bounds.z1 - bounds.z0;
   const span = Math.max(w, d * 1.6, 8);
-  const dist = (span / 2) / Math.tan((fovDeg * Math.PI) / 360) * 0.68;
+  // Tuned for a wide desktop view; a narrower view (a phone) steps back so
+  // the whole line still fits across the screen
+  const narrow = Math.min(2.4, Math.max(1, 1.6 / Math.max(aspect, 0.1)));
+  const dist = (span / 2) / Math.tan((fovDeg * Math.PI) / 360) * 0.68 * narrow;
   const target = new THREE.Vector3(cx, 0, cz);
   // ~40° elevation, viewed from the aisle (+Z) and slightly from the outbound end
   const position = new THREE.Vector3(cx + dist * 0.12, dist * 0.62, cz + dist * 0.8);

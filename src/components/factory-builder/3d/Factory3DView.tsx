@@ -14,6 +14,7 @@ import { StationWorker, Walker, type HumanState } from './shared/HumanBehaviour'
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
+import { useIsPhone } from '../../../hooks/useIsPhone';
 import { buildSurroundings, frameLayout, SURROUNDINGS_SHARED_MATS, type LayoutInfo } from './shared/Surroundings';
 import { buildRackWarehouse, rackLayoutOf, rackEquipmentOf, initialMoves, type RackWarehouse } from './shared/RackWarehouse';
 import { PostProcessingPipeline } from './shared/PostProcessing';
@@ -2053,6 +2054,7 @@ function rebuildSurroundings(s: { scene: THREE.Scene; surroundings: THREE.Group 
 
 export function Factory3DView() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const isPhone = useIsPhone();
   const [scenery, setScenery] = useState<boolean>(() => {
     try { return localStorage.getItem('fs3d-scenery') !== 'off'; } catch { return true; }
   });
@@ -2193,6 +2195,11 @@ export function Factory3DView() {
 
     // Controls
     const controls = new OrbitControls(camera, renderer.domElement);
+    // Stop automatic re-framing once the user drags, pinches or zooms
+    controls.addEventListener('start', () => {
+      const s = sceneRef.current as unknown as { userMovedCamera?: boolean } | null;
+      if (s) s.userMovedCamera = true;
+    });
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
@@ -3319,9 +3326,20 @@ export function Factory3DView() {
       for (const entry of entries) {
         const { width: w, height: h } = entry.contentRect;
         if (w === 0 || h === 0) continue;
+        const prevAspect = camera.aspect;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        // Re-frame the line when the view changes shape (phone rotation, a
+        // hidden panel appearing), unless the user has moved the camera
+        const st = state as unknown as { framed?: boolean; userMovedCamera?: boolean; layoutInfo?: { nodes: unknown[] } };
+        if (st.framed && !st.userMovedCamera && st.layoutInfo?.nodes.length &&
+            Math.abs(camera.aspect - prevAspect) / prevAspect > 0.15) {
+          const f = frameLayout(state.layoutInfo as unknown as Parameters<typeof frameLayout>[0], camera.fov, camera.aspect);
+          camera.position.copy(f.position);
+          state.controls.target.copy(f.target);
+          state.controls.update();
+        }
         if (state.postProcessing) {
           state.postProcessing.setSize(w, h);
         }
@@ -3858,7 +3876,7 @@ export function Factory3DView() {
     };
     rebuildSurroundings(s, sceneryRef.current);
     if (!s.framed && nodes.length > 0) {
-      const f = frameLayout(s.layoutInfo, s.camera.fov);
+      const f = frameLayout(s.layoutInfo, s.camera.fov, s.camera.aspect);
       s.camera.position.copy(f.position);
       s.controls.target.copy(f.target);
       s.controls.update();
@@ -3976,7 +3994,7 @@ export function Factory3DView() {
               const s = sceneRef.current;
               if (!s) return;
               if (!s.layoutInfo || s.layoutInfo.nodes.length === 0) return;
-              const f = frameLayout(s.layoutInfo, s.camera.fov);
+              const f = frameLayout(s.layoutInfo, s.camera.fov, s.camera.aspect);
               s.camera.position.copy(f.position);
               s.controls.target.copy(f.target);
               s.controls.update();
@@ -4026,7 +4044,7 @@ export function Factory3DView() {
               const s = sceneRef.current;
               if (!s) return;
               if (s.layoutInfo && s.layoutInfo.nodes.length > 0) {
-                const f = frameLayout(s.layoutInfo, s.camera.fov);
+                const f = frameLayout(s.layoutInfo, s.camera.fov, s.camera.aspect);
                 s.camera.position.copy(f.position);
                 s.controls.target.copy(f.target);
               } else {
@@ -4062,7 +4080,10 @@ export function Factory3DView() {
             ),
             action: () => setErgonomics(v => !v),
           },
-        ] as { label: string; icon: React.ReactNode; action: () => void; active?: boolean }[]).map(btn => (
+        ] as { label: string; icon: React.ReactNode; action: () => void; active?: boolean }[])
+          // Phones: just Fit All and Reset (the others need a mouse to be useful)
+          .filter(btn => !isPhone || btn.label === t('Fit All') || btn.label === t('Reset'))
+          .map(btn => (
           <button
             key={btn.label}
             title={btn.label}

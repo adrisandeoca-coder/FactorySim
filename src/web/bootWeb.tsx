@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { engine, installWebBridge, type EngineState } from './webBridge';
 import { useModelStore } from '../stores/modelStore';
 import { templates } from '../components/factory-builder/TemplateSelector';
+import { isPhoneNow } from '../hooks/useIsPhone';
 
 export function bootWeb(): void {
   installWebBridge();
@@ -40,7 +41,9 @@ export function WebEngineBanner() {
     <div
       role="status"
       style={{
-        position: 'fixed', left: 16, bottom: 34, zIndex: 9999, maxWidth: 420,
+        position: 'fixed', zIndex: 9999, maxWidth: 420,
+        // Phones: under the top bar, clear of the Run bar at the bottom
+        ...(isPhoneNow() ? { top: 56, left: 10, right: 10 } : { left: 16, bottom: 34 }),
         background: '#fff', border: `1px solid ${colour}`, borderRadius: 6,
         boxShadow: '0 4px 16px rgba(15,23,42,.15)', padding: '10px 14px',
         font: '13px/1.4 Inter, system-ui, sans-serif', color: '#0f172a',

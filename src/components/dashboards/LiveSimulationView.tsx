@@ -21,6 +21,7 @@ import { formatDuration, useSimulationStore } from '../../stores/simulationStore
 import { registerElement } from '../../services/elementRegistry';
 
 import { t } from '../../i18n';
+import { useIsPhone } from '../../hooks/useIsPhone';
 const Factory3DView = lazy(() =>
   import('../factory-builder/3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
 );
@@ -680,6 +681,8 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
     setFullscreen(!isFullscreen);
   }, [isFullscreen, setFullscreen]);
 
+  const isPhone = useIsPhone();
+
   // 3D view mode toggle — default to 3D during replay
   const [viewMode, setViewMode] = useState<'2d' | '3d'>(isReplaying ? '3d' : '2d');
 
@@ -698,9 +701,12 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
   return (
     <div
       ref={containerRef}
-      className="sim-hud-light relative border overflow-hidden"
+      // Phones: only the 3D view and a slim playback strip (CSS hides the
+      // desktop overlays); the numbers are in the cards under the view
+      className={`sim-hud-light relative border overflow-hidden${isPhone ? ' is-phone' : ''}`}
       style={{ height: heightOverride ?? (isFullscreen ? '100vh' : 560) }}
     >
+      {isPhone && <PhoneReplayStrip />}
       {/* Inline replay controls overlay */}
       <InlineReplayControls />
 
@@ -716,14 +722,14 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
       )}
 
       {/* 3D view — kept mounted (hidden via CSS) to prevent Three.js disposal bugs */}
-      <div style={{ display: viewMode === '3d' ? 'contents' : 'none' }}>
+      <div className="keep-on-phone" style={{ display: viewMode === '3d' ? 'contents' : 'none' }}>
         <Suspense fallback={<div className="flex items-center justify-center h-full text-slate-400">{t('Loading 3D view...')}</div>}>
           <Factory3DView />
         </Suspense>
       </div>
 
       {/* 2D view */}
-      <div style={{ display: viewMode === '2d' ? 'contents' : 'none' }}>
+      <div className="keep-on-phone" style={{ display: viewMode === '2d' ? 'contents' : 'none' }}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -1380,5 +1386,41 @@ export function LiveSimulationView(props: LiveSimulationViewProps) {
     <ReactFlowProvider>
       <LiveSimulationViewInner {...props} />
     </ReactFlowProvider>
+  );
+}
+
+/** Phone playback strip: play/pause, the simulated clock and a progress line. */
+function PhoneReplayStrip() {
+  const isReplaying = useLiveSimulationStore((s) => s.isReplaying);
+  const paused = useLiveSimulationStore((s) => s.replayPaused);
+  const time = useLiveSimulationStore((s) => s.replayTime);
+  const duration = useLiveSimulationStore((s) => s.replayDuration);
+  if (!isReplaying || duration <= 0) return null;
+  const pct = Math.min(100, (time / duration) * 100);
+  const hhmm = (sec: number) => `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}m`;
+  return (
+    <div className="keep-on-phone" style={{
+      position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 20,
+      display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px 6px 6px',
+      background: 'rgba(255,255,255,0.94)', border: '1px solid #C5CCD6', borderRadius: 8,
+    }}>
+      <button
+        aria-label={paused ? t('Play') : t('Pause')}
+        onClick={() => useLiveSimulationStore.getState().setReplayPaused(!paused)}
+        style={{ width: 36, height: 36, flexShrink: 0, border: 'none', borderRadius: 6, background: '#2563EB', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+      >
+        {paused
+          ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          : <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
+      </button>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
+          <span>{t('Shift time')} {hhmm(time)}</span><span style={{ color: '#64748B' }}>{hhmm(duration)}</span>
+        </div>
+        <div style={{ height: 4, marginTop: 4, background: '#E2E8F0', borderRadius: 2, overflow: 'hidden' }}>
+          <div style={{ width: `${pct}%`, height: '100%', background: '#2563EB' }} />
+        </div>
+      </div>
+    </div>
   );
 }
