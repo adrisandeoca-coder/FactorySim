@@ -377,7 +377,8 @@ export function FactoryBuilder() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [showZones, setShowZones] = useState(false);
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  // 3D is the default view: it is what shows the line as a real factory
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('3d');
   const [heatmapMode, setHeatmapMode] = useState<'off' | 'utilization' | 'blocked' | 'starved'>('off');
   const searchRef = useRef<HTMLDivElement>(null);
   const factoryRef = useRef<HTMLDivElement>(null);

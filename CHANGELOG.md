@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Self-contained Windows Python** bundled in the installer (`scripts/prepare-python-runtime.py`) — end users no longer need Python installed.
 - **Self-contained Python on macOS and Linux too** — the Mac (Apple Silicon) and Linux installers now bundle a relocatable CPython (python-build-standalone) with the same pinned packages, so no installer needs Python on the user's computer.
 - **Installer smoke test** (`scripts/smoke-test-runtime.py`) — starts the bundled engine exactly as the app does and runs the Simple Flow Line template; the Release workflow runs it on every installer before publishing.
+- **3D first** — the builder opens in the 3D view, the Run page shows the line in 3D before you run it, and every run now plays back in 3D with the final results beside it (it used to start only in expert mode). The station-states panel starts collapsed so it does not cover the line.
 - **Clear startup error** — if the engine cannot start, the app says why (missing interpreter or package) and how to fix it, immediately instead of after a 30-second timeout.
 
 ### Fixed

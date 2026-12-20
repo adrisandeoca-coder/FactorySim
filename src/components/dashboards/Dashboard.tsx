@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { useT, t } from '../../i18n';
 import { useNavigate } from 'react-router-dom';
 
@@ -50,6 +50,9 @@ import { createLogger } from '../../services/logger';
 
 const log = createLogger('Dashboard');
 import { ReplayPlayer } from './ReplayPlayer';
+const Factory3DView = lazy(() =>
+  import('../factory-builder/3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
+);
 import type { DashboardWidgetConfig, KPIData, SimulationResult } from '../../types';
 
 const WIDGET_LABELS: Record<string, string> = {
@@ -450,9 +453,9 @@ export function Dashboard() {
       cacheResult(model, simOptions as any, result);
       addToast({ type: 'success', message: 'Simulation completed!' });
 
-      // Auto-start replay after simulation completes (expert mode only — in
-      // Simple mode results come first; the Replay button stays available)
-      if (!useAppStore.getState().simpleMode && result.events && result.events.length > 0) {
+      // Auto-start the 3D replay after every run: the line plays back in 3D
+      // with the final results beside it (Stop replay shows the full results)
+      if (result.events && result.events.length > 0) {
         // Build buffer capacity map from model
         const bufCaps: Record<string, number> = {};
         for (const b of model.buffers || []) {
@@ -928,6 +931,15 @@ export function Dashboard() {
               </div>
             )}
           </div>
+
+          {/* The line in 3D, so the first thing on this page is the factory itself */}
+          {hasSimulatableElements && (
+            <div className="dock-panel relative overflow-hidden" style={{ height: 'calc(100vh - 330px)', minHeight: 360, padding: 0 }}>
+              <Suspense fallback={<div className="flex items-center justify-center h-full" style={{ color: 'var(--t3)' }}>{t('Loading 3D view...')}</div>}>
+                <Factory3DView />
+              </Suspense>
+            </div>
+          )}
 
           {/* No skeletons here: nothing is loading until the user clicks Run. */}
         </div>
