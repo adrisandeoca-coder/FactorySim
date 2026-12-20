@@ -5,8 +5,8 @@
 **Q: What simulation engine does FactorySim use?**
 SimPy 4, a process-based discrete event simulation framework for Python.
 
-**Q: Can I use FactorySim without Python?**
-No. The simulation engine requires Python 3.11+. The UI is built with Electron/React but delegates all simulation work to the Python backend.
+**Q: Do I need to install Python?**
+No, not if you use an installer from the [Releases page](https://github.com/adrisandeoca-coder/FactorySim/releases/latest). The simulation engine runs on Python, but every installer (Windows, macOS, Linux) ships its own self-contained copy. You only need Python 3.11+ to build FactorySim from source.
 
 **Q: Where is my data stored?**
 Models and scenarios are stored in an SQLite database at:
@@ -33,8 +33,9 @@ Each replication runs the simulation with a different random seed. The results s
 
 ## Troubleshooting
 
-**Q: The app won't start / Python bridge fails**
-- Ensure Python 3.11+ is installed and accessible
+**Q: The app won't start / "Simulation engine failed to start"**
+- Installed app: reinstall the latest release; the bundled Python lives in the `python-runtime` folder next to the app's resources and may have been removed by antivirus software
+- Development checkout: ensure Python 3.11+ is installed and accessible
 - Check that `python/venv` exists with dependencies installed
 - On Windows, try running `python/venv/Scripts/activate` then `pip install -r python/requirements.txt`
 

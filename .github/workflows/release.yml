@@ -1,15 +1,53 @@
 name: Release
 
+# Builds installers that need no Python on the user's PC: each one ships a
+# self-contained Python runtime (scripts/prepare-python-runtime.py). Every
+# installer is smoke-tested by running a real simulation through the bundled
+# Python before anything is published.
+#
+# Push a tag like v1.3.0 to build and publish a GitHub Release.
+# Pull requests that touch packaging build and test the installers without
+# publishing, as does a manual run from the Actions tab.
+
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - electron-builder.yml
+      - electron/python-bridge.ts
+      - python/requirements.txt
+      - scripts/prepare-python-runtime.py
+      - scripts/smoke-test-runtime.py
+      - scripts/after-pack.cjs
+      - .github/workflows/release.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            python: release/win-unpacked/resources/python-runtime/python.exe
+            engine: release/win-unpacked/resources/python
+            files: release/*.exe
+          - os: macos-latest # Apple Silicon
+            platform: mac
+            python: release/mac-arm64/FactorySim.app/Contents/Resources/python-runtime/bin/python3
+            engine: release/mac-arm64/FactorySim.app/Contents/Resources/python
+            files: release/*.dmg
+          - os: ubuntu-latest
+            platform: linux
+            python: release/linux-unpacked/resources/python-runtime/bin/python3
+            engine: release/linux-unpacked/resources/python
+            files: release/*.AppImage
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,66 +56,28 @@ jobs:
           cache: npm
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - run: npm ci
-      - run: pip install -r python/requirements.txt
-      - run: npm run build
-      - run: npm run package:win
+      - name: Bundle Python runtime
+        run: python scripts/prepare-python-runtime.py --target ${{ matrix.platform }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm run build
+      - name: Package
+        run: npx electron-builder --${{ matrix.platform }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Smoke test — run a simulation with the bundled Python
+        run: python scripts/smoke-test-runtime.py "${{ matrix.python }}" "${{ matrix.engine }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: win-release
-          path: release/*.exe
+          name: ${{ matrix.platform }}-installer
+          path: ${{ matrix.files }}
+          if-no-files-found: error
 
-  build-mac:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: npm ci
-      - run: pip install -r python/requirements.txt
-      - run: npm run build
-      - run: npm run package:mac
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-release
-          path: release/*.dmg
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: npm ci
-      - run: pip install -r python/requirements.txt
-      - run: npm run build
-      - run: npm run package:linux
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-release
-          path: |
-            release/*.AppImage
-            release/*.deb
-
-  create-release:
-    needs: [build-windows, build-mac, build-linux]
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,10 +86,20 @@ jobs:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            artifacts/win-release/*
-            artifacts/mac-release/*
-            artifacts/linux-release/*
+          files: artifacts/*/*
           generate_release_notes: true
+          body: |
+            ## Download
+
+            | Your computer | File |
+            |---|---|
+            | Windows 10/11 | `FactorySim-Setup-*.exe` |
+            | Mac with Apple Silicon (M1 or newer) | `FactorySim-*-mac-arm64.dmg` |
+            | Linux (x64) | `FactorySim-*-linux-x86_64.AppImage` |
+
+            No Python needed — it is bundled. First launch: Windows may show
+            "Windows protected your PC" → **More info → Run anyway**. On a Mac,
+            right-click the app → **Open** (or System Settings → Privacy & Security
+            → **Open Anyway**). On Linux, `chmod +x` the AppImage, then run it.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

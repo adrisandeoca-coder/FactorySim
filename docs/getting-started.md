@@ -2,12 +2,18 @@
 
 ## Installation
 
-### Prerequisites
+### Use the installer (recommended)
+
+Download the installer for your system from the [latest release](https://github.com/adrisandeoca-coder/FactorySim/releases/latest) and run it: Windows (`.exe`), Mac with Apple Silicon (`.dmg`) or Linux (`.AppImage`). No Python or Node.js needed; the simulation engine is bundled. See the [README](../README.md#download-and-run) for first-launch prompts.
+
+### Build from source (developers)
+
+#### Prerequisites
 - **Node.js 18+** and npm
 - **Python 3.11+** with pip
 - **Git**
 
-### Steps
+#### Steps
 
 ```bash
 # 1. Clone the repository

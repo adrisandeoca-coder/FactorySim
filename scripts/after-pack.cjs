@@ -1,5 +1,22 @@
 /**
- * electron-builder afterPack hook (Windows only).
+ * macOS: without an Apple Developer ID, electron-builder 24 leaves the app
+ * unsigned, and adding python-runtime/ breaks Electron's own signature, so
+ * Apple Silicon reports the downloaded app as "damaged". An ad-hoc signature
+ * turns that into the normal "unidentified developer" prompt, which users
+ * can pass with right-click > Open. Skipped when a real identity is set
+ * (CSC_LINK / CSC_NAME), since electron-builder then signs properly.
+ */
+function adHocSignMac(context) {
+  if (process.env.CSC_LINK || process.env.CSC_NAME) return;
+  if (process.platform !== 'darwin') return; // codesign only exists on macOS
+  const { execFileSync } = require('child_process');
+  const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+  console.log(`  • after-pack: ad-hoc signed ${path.basename(app)}`);
+}
+
+/**
+ * electron-builder afterPack hook. Windows part:
  *
  * Writes the FactorySim icon and version information into FactorySim.exe
  * using resedit (pure JavaScript). electron-builder normally does this with
@@ -11,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 
 exports.default = async function afterPack(context) {
+  if (context.electronPlatformName === 'darwin') return adHocSignMac(context);
   if (context.electronPlatformName !== 'win32') return;
 
   const { NtExecutable, NtExecutableResource, Resource, Data } = await import('resedit');

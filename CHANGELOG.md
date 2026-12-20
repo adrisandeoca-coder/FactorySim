@@ -15,8 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Engine verification suite** (`python/tests/test_verification.py`) against exact queueing results: M/M/1 time in system, two-station blocking throughput (B+2)/(B+3), seed reproducibility. See `VERIFICATION.md`.
 - **`arrivals_throttled` warning** when arrivals are held back by a full first buffer (previously silent lost demand).
 - **Self-contained Windows Python** bundled in the installer (`scripts/prepare-python-runtime.py`) — end users no longer need Python installed.
+- **Self-contained Python on macOS and Linux too** — the Mac (Apple Silicon) and Linux installers now bundle a relocatable CPython (python-build-standalone) with the same pinned packages, so no installer needs Python on the user's computer.
+- **Installer smoke test** (`scripts/smoke-test-runtime.py`) — starts the bundled engine exactly as the app does and runs the Simple Flow Line template; the Release workflow runs it on every installer before publishing.
+- **Clear startup error** — if the engine cannot start, the app says why (missing interpreter or package) and how to fix it, immediately instead of after a 30-second timeout.
 
 ### Fixed
+- **Release workflow published only the Windows installer** — macOS builds failed on a missing `icon.icns`, and the Windows installer built in CI had no bundled Python. All three installers are now built, tested and published from a version tag; pull requests that touch packaging build and test them without publishing.
+- **macOS app reported as "damaged"** on Apple Silicon when unsigned — it is now ad-hoc signed, so the normal right-click → Open prompt applies.
 - **Multi-replication results were inflated**: in-flight products of replication *k* were counted as completions of replication *k+1*. Replications are now also reproducible run-to-run.
 - **Throughput and cycle time counted parts created after warm-up instead of parts leaving after warm-up**, undercounting throughput in congested lines.
 - **Long runs hung** (O(n²) cycle-time statistics); a 100,000 s run went from >10 min to ~17 s.

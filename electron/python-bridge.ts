@@ -69,6 +69,8 @@ export class PythonBridge extends EventEmitter {
       const venvPythonWin = path.join(this.pythonPath, 'venv', 'Scripts', 'python.exe');
       const venvPythonUnix = path.join(this.pythonPath, 'venv', 'bin', 'python');
       const bundledPythonWin = path.join(this.pythonPath, '..', 'python-runtime', 'python.exe');
+      // macOS/Linux: relocatable CPython (python-build-standalone) since 1.3.0
+      const bundledPythonUnix = path.join(this.pythonPath, '..', 'python-runtime', 'bin', 'python3');
 
       if (process.platform === 'win32' && fs.existsSync(venvPythonWin)) {
         pythonExecutable = venvPythonWin;
@@ -76,6 +78,8 @@ export class PythonBridge extends EventEmitter {
         pythonExecutable = venvPythonUnix;
       } else if (process.platform === 'win32' && fs.existsSync(bundledPythonWin)) {
         pythonExecutable = path.resolve(bundledPythonWin);
+      } else if (process.platform !== 'win32' && fs.existsSync(bundledPythonUnix)) {
+        pythonExecutable = path.resolve(bundledPythonUnix);
       } else {
         pythonExecutable = process.platform === 'win32' ? 'python' : 'python3';
       }
@@ -102,17 +106,37 @@ export class PythonBridge extends EventEmitter {
         },
       });
 
+      // Last stderr lines, so a failed start can say why (e.g. a missing package)
+      const stderrTail: string[] = [];
+      const startupError = (detail: string): Error => {
+        const bundled = pythonExecutable.includes('python-runtime');
+        const hint = bundled
+          ? 'The Python runtime bundled with FactorySim did not start. Reinstalling FactorySim usually fixes this.'
+          : `FactorySim could not find its bundled Python and fell back to "${pythonExecutable}". ` +
+            'Install the latest FactorySim release, or for a development checkout run scripts/setup (.sh or .bat) ' +
+            'or: pip install -r python/requirements.txt';
+        const tail = stderrTail.slice(-3).join('\n');
+        return new Error(`Simulation engine failed to start: ${detail}\n\n${hint}${tail ? `\n\nDetails:\n${tail}` : ''}`);
+      };
+
       this.process.on('error', (error) => {
         log.error('Python process error', error);
         this.emit('error', error);
-        reject(error);
+        reject((error as NodeJS.ErrnoException).code === 'ENOENT'
+          ? startupError(`"${pythonExecutable}" was not found`)
+          : error);
       });
 
       this.process.on('exit', (code, signal) => {
         log.info(`Python process exited with code ${code}, signal ${signal}`);
+        const exitedBeforeReady = !this.isReady;
         this.isReady = false;
         this.startupPromise = null;
         this.emit('exit', { code, signal });
+        // Fail the pending start now instead of waiting for the 30 s timeout
+        if (exitedBeforeReady && !this.shuttingDown) {
+          reject(startupError(`the Python process exited with code ${code}`));
+        }
 
         // Auto-restart on unexpected exit with exponential backoff
         if (!this.shuttingDown && this.restartCount < this.MAX_RESTARTS) {
@@ -137,6 +161,8 @@ export class PythonBridge extends EventEmitter {
       this.process.stderr?.on('data', (data: Buffer) => {
         const message = data.toString().trim();
         if (message) {
+          stderrTail.push(...message.split('\n'));
+          if (stderrTail.length > 20) stderrTail.splice(0, stderrTail.length - 20);
           log.error('Python stderr: ' + message);
           this.emit('log', { level: 'error', message });
         }
