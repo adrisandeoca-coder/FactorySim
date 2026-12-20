@@ -663,7 +663,7 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
   // Collapsible KPI panel state
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   // Collapsible left panel state (state filters + products)
-  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false);
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(true); // collapsed by default so the 3D line stays in view
 
   // P6 — Hour tick marks for progress bar
   const hourTicks = useMemo(() => {

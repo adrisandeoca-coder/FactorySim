@@ -43,15 +43,30 @@ win:
 afterPack: scripts/after-pack.cjs
 
 mac:
+  extraResources:
+    # Self-contained Python (python-build-standalone) — build it first with
+    #   python scripts/prepare-python-runtime.py   (on a Mac)
+    - from: python-runtime
+      to: python-runtime
   target:
     - target: dmg
       arch:
-        - x64
+        # The bundled runtime matches the build machine, so one arch per build:
+        # Apple Silicon from macos-latest. Intel Macs: see README.
         - arm64
-  icon: resources/icon.icns
+  # electron-builder converts a 512x512 PNG to .icns (resources/icon.icns
+  # never existed, which broke every macOS build)
+  icon: resources/icon-512.png
   category: public.app-category.developer-tools
+  artifactName: FactorySim-${version}-mac-${arch}.${ext}
 
 linux:
+  extraResources:
+    # Self-contained Python (python-build-standalone) — build it first with
+    #   python scripts/prepare-python-runtime.py   (on Linux)
+    - from: python-runtime
+      to: python-runtime
+  artifactName: FactorySim-${version}-linux-${arch}.${ext}
   target:
     - target: AppImage
       arch:
