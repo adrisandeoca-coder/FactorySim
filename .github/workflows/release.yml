@@ -63,6 +63,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run build
+        env:
+          # tsc + vite exceed Node's default ~2 GB heap on the macOS runner
+          NODE_OPTIONS: --max-old-space-size=6144
       - name: Package
         run: npx electron-builder --${{ matrix.platform }} --publish never
         env:
