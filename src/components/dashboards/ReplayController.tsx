@@ -68,7 +68,12 @@ export function ReplayController() {
         if (lastFrame) {
           updateFromReplayFrame(lastFrame);
         }
-        useLiveSimulationStore.getState().setReplayPaused(true);
+        // Land exactly on the end, so the player shows a finished run
+        const rest = framesRef.current.slice(lastFrameIdxRef.current).flatMap((f) => f.events);
+        if (rest.length > 0) addReplayEvents(rest);
+        lastFrameIdxRef.current = framesRef.current.length;
+        replayTimeRef.current = state.replayDuration;
+        useLiveSimulationStore.setState({ replayPaused: true, replayTime: state.replayDuration, replayProgress: 1, currentTime: state.replayDuration });
         rafRef.current = null;
         return;
       }
@@ -112,6 +117,25 @@ export function ReplayController() {
       }
     };
   }, [isReplaying, replayPaused, tick]);
+
+  // Jump: replay all events up to the new time into the (cleared) counters
+  const seek = useLiveSimulationStore((s) => s.replaySeek);
+  const lastSeekRef = useRef(seek.n);
+  useEffect(() => {
+    if (seek.n === lastSeekRef.current) return;
+    lastSeekRef.current = seek.n;
+    const all = framesRef.current;
+    let idx = 0;
+    const past: StateFrame['events'] = [];
+    while (idx < all.length && all[idx].time <= seek.time) past.push(...all[idx++].events);
+    lastFrameIdxRef.current = idx;
+    replayTimeRef.current = seek.time;
+    lastTickRef.current = 0;
+    if (past.length > 0) addReplayEvents(past);
+    useLiveSimulationStore.setState({ recentEvents: [] }); // don't animate the skipped part
+    const frame = getStateAtTime(all, seek.time);
+    if (frame) updateFromReplayFrame({ ...frame, time: seek.time });
+  }, [seek, addReplayEvents, updateFromReplayFrame]);
 
   const handleStartReplay = () => {
     if (frames.length === 0) return;

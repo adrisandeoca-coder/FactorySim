@@ -482,6 +482,11 @@ export function Dashboard() {
   };
 
   const startReplayOf = (result: SimulationResult | null | undefined) => {
+    // A warehouse replays from its own move log and has no station events
+    if (result?.kpis?.warehouses && !hasStations) {
+      useLiveSimulationStore.getState().startReplay(duration);
+      return;
+    }
     if (!result?.events?.length) return;
     const bufCaps: Record<string, number> = {};
     for (const b of model.buffers || []) {
@@ -767,7 +772,7 @@ export function Dashboard() {
                 <option value={86400}>{t('24 hours')}</option>
                 <option value={604800}>{t('1 week')}</option>
               </select>
-              {kpis && lastResult?.events?.length ? (
+              {kpis && (lastResult?.events?.length || kpis.warehouses) ? (
                 <Button variant="secondary" onClick={() => startReplayOf(lastResult)} style={{ minHeight: 44 }}>{t('Replay 3D')}</Button>
               ) : null}
               <Button onClick={handleRunSimulation} icon={<PlayIcon className="w-4 h-4" />} style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}>
@@ -815,41 +820,15 @@ export function Dashboard() {
               {t(tab.label)}
             </button>
           ))}
-        </div>
-      )}
-
-      {/* Layout mode selector — visible during replay */}
-      {(!isSimRunning && isReplaying && !isPhone) && (
-        <div
-          className="flex items-center"
-          style={{
-            height: 38,
-            background: 'var(--surface)',
-            borderBottom: '1px solid var(--border)',
-            margin: '0 -12px',
-            padding: '0 12px',
-            gap: 4,
-          }}
-        >
-          {(['3d-focus', 'balanced', 'dashboard-focus'] as const).map(mode => (
-            <button
-              key={mode}
-              onClick={() => setLayoutMode(mode)}
-              style={{
-                padding: '4px 11px',
-                borderRadius: 2,
-                fontSize: 12,
-                fontWeight: 500,
-                transition: 'all 0.15s',
-                cursor: 'pointer',
-                border: layoutMode === mode ? '1px solid var(--border)' : '1px solid transparent',
-                background: layoutMode === mode ? 'var(--page-bg)' : 'transparent',
-                color: layoutMode === mode ? 'var(--t1)' : 'var(--t3)',
-              }}
-            >
-              {mode === '3d-focus' ? '3D Focus' : mode === 'balanced' ? 'Balanced' : 'Dashboard'}
-            </button>
-          ))}
+          {isReplaying && (
+            <div className="layout-switch" role="group" aria-label={t('Layout')}>
+              {(['3d-focus', 'balanced', 'dashboard-focus'] as const).map(mode => (
+                <button key={mode} aria-pressed={layoutMode === mode} onClick={() => setLayoutMode(mode)}>
+                  {mode === '3d-focus' ? t('3D only') : mode === 'balanced' ? t('3D + results') : t('Results')}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -870,14 +849,14 @@ export function Dashboard() {
             progress={replayProgress}
             elapsedSeconds={0}
             simDuration={replayDuration}
-            height="calc(100vh - 220px)"
+            height="calc(100vh - 252px)"
           />
           <ReplayController />
         </div>
       )}
       {!isSimRunning && isReplaying && !isPhone && layoutMode === 'balanced' && (
         <div className="space-y-3">
-          <div className="flex gap-4" style={{ height: 'calc(100vh - 260px)' }}>
+          <div className="flex gap-4" style={{ height: 'calc(100vh - 252px)' }}>
             <div className="flex-[7] min-w-0">
               <LiveSimulationView
                 progress={replayProgress}
@@ -907,7 +886,7 @@ export function Dashboard() {
       )}
       {!isSimRunning && isReplaying && !isPhone && layoutMode === 'dashboard-focus' && (
         <div className="space-y-3">
-          <div className="flex gap-4" style={{ height: 'calc(100vh - 260px)' }}>
+          <div className="flex gap-4" style={{ height: 'calc(100vh - 252px)' }}>
             <div className="flex-[3] min-w-[200px] max-w-[320px]">
               <LiveSimulationView
                 progress={replayProgress}
@@ -939,7 +918,7 @@ export function Dashboard() {
       {/* Phone replay: the line in 3D on top, playback controls, then the numbers */}
       {!isSimRunning && isReplaying && isPhone && (
         <div className="space-y-3">
-          <div style={{ height: 'min(80vw, 50vh)', minHeight: 260 }}>
+          <div className="phone-stage">
             <LiveSimulationView
               progress={replayProgress}
               elapsedSeconds={0}
@@ -948,6 +927,9 @@ export function Dashboard() {
             />
           </div>
           <ReplayController />
+          {kpis && hasStations && statWidgets.length > 0 && (
+            <h3 className="phone-heading">{t('Final results')}</h3>
+          )}
           {kpis && hasStations && statWidgets.length > 0 && (
             <div className="grid grid-cols-2 gap-2 phone-kpis">
               {statWidgets.map((w) => renderWidget(w, displayKpis, model, navigateToStation, lastResult, { startDayOfWeek, startHour }))}
@@ -1004,7 +986,7 @@ export function Dashboard() {
 
           {/* The line in 3D, so the first thing on this page is the factory itself */}
           {hasSimulatableElements && (
-            <div className="dock-panel relative overflow-hidden" style={isPhone ? { height: 'min(80vw, 52vh)', minHeight: 260, padding: 0 } : { height: 'calc(100vh - 330px)', minHeight: 360, padding: 0 }}>
+            <div className="dock-panel relative overflow-hidden" style={isPhone ? { height: 'min(98vw, 54vh)', minHeight: 280, padding: 0 } : { height: 'calc(100vh - 330px)', minHeight: 360, padding: 0 }}>
               <Suspense fallback={<div className="flex items-center justify-center h-full" style={{ color: 'var(--t3)' }}>{t('Loading 3D view...')}</div>}>
                 <Factory3DView />
               </Suspense>

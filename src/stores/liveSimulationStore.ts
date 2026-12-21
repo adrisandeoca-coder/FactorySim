@@ -81,6 +81,8 @@ export interface LiveSimulationState {
   replayProgress: number; // 0-1
   replayTime: number;
   replayDuration: number;
+  /** Set by seekReplay; ReplayController moves the replay there. `n` marks each request. */
+  replaySeek: { time: number; n: number };
 
   // Actions
   updateFromDiagnostics: (
@@ -109,6 +111,8 @@ export interface LiveSimulationState {
   setReplayPaused: (paused: boolean) => void;
   setReplayProgress: (progress: number) => void;
   startReplay: (duration: number) => void;
+  /** Jump to a moment of the replay (also while paused) */
+  seekReplay: (time: number) => void;
   stopReplay: () => void;
   addCapturedFrame: (progress: number, base64: string, metadata?: {
     simTime: number;
@@ -152,6 +156,7 @@ const initialState = {
   replayProgress: 0,
   replayTime: 0,
   replayDuration: 0,
+  replaySeek: { time: 0, n: 0 },
 };
 
 export const useLiveSimulationStore = create<LiveSimulationState>((set) => ({
@@ -458,6 +463,22 @@ export const useLiveSimulationStore = create<LiveSimulationState>((set) => ({
       // 8-hour run took 8 hours to watch). The user can still change it.
       replaySpeed: defaultReplaySpeed(duration),
     }),
+
+  // Counters restart from zero here; ReplayController then replays every event
+  // up to `time` into them, so "done" and utilisation are right after a jump
+  seekReplay: (time) =>
+    set((state) => ({
+      replaySeek: { time: Math.max(0, Math.min(time, state.replayDuration)), n: state.replaySeek.n + 1 },
+      stationProducts: {},
+      stationProcessedCounts: {},
+      sourceGeneratedCounts: {},
+      sinkExitedCounts: {},
+      edgeFlowCounts: {},
+      stationStateTimes: {},
+      stationLastStateChange: {},
+      stationUtilizations: {},
+      recentEvents: [],
+    })),
 
   stopReplay: () =>
     set({

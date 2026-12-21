@@ -58,12 +58,12 @@ interface Rect { x0: number; x1: number; z0: number; z1: number }
 
 const STAFFED = new Set(['station', 'assembly', 'inspection', 'disassembly', 'qcstation']);
 
-const zoneMat = new THREE.MeshStandardMaterial({ color: 0xc9d0d7, roughness: 0.95, metalness: 0 });
+const zoneMat = new THREE.MeshStandardMaterial({ color: 0xd3d9df, roughness: 0.95, metalness: 0 });
 const yellowMat = new THREE.MeshBasicMaterial({ color: 0xe8b800 });
-const aisleMat = new THREE.MeshStandardMaterial({ color: 0x7a828c, roughness: 0.9, metalness: 0 });
+const aisleMat = new THREE.MeshStandardMaterial({ color: 0x5f6771, roughness: 0.9, metalness: 0 });
 const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f6f8 });
 const columnMat = new THREE.MeshStandardMaterial({ color: 0x5b6169, roughness: 0.55, metalness: 0.35 });
-const wallMat = new THREE.MeshStandardMaterial({ color: 0xe4e8ec, roughness: 0.85, metalness: 0 });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0xf0f3f6, roughness: 0.85, metalness: 0 });
 const wallBaseMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.8, metalness: 0.1 });
 const windowMat = new THREE.MeshStandardMaterial({ color: 0x8fb3cf, roughness: 0.15, metalness: 0.3 });
 const palletMat = new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.9 });
@@ -442,18 +442,65 @@ function mergeStatic(root: THREE.Group): THREE.Group {
   return out;
 }
 
-/** Camera position that frames the layout across its long axis (aisle side). */
+/**
+ * Camera pose that fits every machine and conveyor in the view, whatever its
+ * shape. The distance is solved from the projected corners of the layout, so
+ * long lines, compact cells, wide monitors and phones all fill the picture.
+ */
 export function frameLayout(info: LayoutInfo, fovDeg: number, aspect = 1.6): { target: THREE.Vector3; position: THREE.Vector3 } {
-  const { bounds } = occupancy(info);
-  const cx = (bounds.x0 + bounds.x1) / 2, cz = (bounds.z0 + bounds.z1) / 2;
-  const w = bounds.x1 - bounds.x0, d = bounds.z1 - bounds.z0;
-  const span = Math.max(w, d * 1.6, 8);
-  // Tuned for a wide desktop view; a narrower view (a phone) steps back so
-  // the whole line still fits across the screen
-  const narrow = Math.min(2.4, Math.max(1, 1.6 / Math.max(aspect, 0.1)));
-  const dist = (span / 2) / Math.tan((fovDeg * Math.PI) / 360) * 0.68 * narrow;
-  const target = new THREE.Vector3(cx, 0, cz);
-  // ~40° elevation, viewed from the aisle (+Z) and slightly from the outbound end
-  const position = new THREE.Vector3(cx + dist * 0.12, dist * 0.62, cz + dist * 0.8);
-  return { target, position };
+  const { bounds: b } = occupancy(info);
+  // Machines plus their name labels, or the racks if those are taller
+  const top = Math.max(2.6, ...info.nodes.map((n) => (n.top ?? 0) + 0.3));
+  const corners: THREE.Vector3[] = [];
+  for (const x of [b.x0, b.x1]) for (const y of [0, top]) for (const z of [b.z0, b.z1]) corners.push(new THREE.Vector3(x, y, z));
+
+  // Seen from the aisle. On narrow screens look more along the line, so it
+  // runs corner to corner instead of shrinking to a thin strip.
+  const turn = THREE.MathUtils.clamp((1.7 - aspect) / 1.0, 0, 1);
+  const azimuth = THREE.MathUtils.lerp(0.2, 0.72, turn);
+  const elevation = THREE.MathUtils.lerp(0.5, 0.62, turn);
+  const dir = new THREE.Vector3(
+    Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.cos(azimuth) * Math.cos(elevation),
+  );
+
+  const cam = new THREE.PerspectiveCamera(fovDeg, aspect, 0.05, 1000);
+  const target = new THREE.Vector3((b.x0 + b.x1) / 2, top / 3, (b.z0 + b.z1) / 2);
+  const project = (dist: number) => {
+    cam.position.copy(target).addScaledVector(dir, dist);
+    cam.lookAt(target);
+    cam.updateMatrixWorld();
+    const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (const c of corners) {
+      const v = c.clone().project(cam);
+      if (v.z > 1) return null; // behind the camera
+      box.x0 = Math.min(box.x0, v.x); box.x1 = Math.max(box.x1, v.x);
+      box.y0 = Math.min(box.y0, v.y); box.y1 = Math.max(box.y1, v.y);
+    }
+    return box;
+  };
+
+  let dist = 10;
+  for (let pass = 0; pass < 4; pass++) {
+    let lo = 3, hi = 400;
+    for (let i = 0; i < 28; i++) {
+      dist = (lo + hi) / 2;
+      const r = project(dist);
+      if (r && r.x1 - r.x0 < 1.96 && r.y1 - r.y0 < 1.35) hi = dist; else lo = dist;
+    }
+    dist = hi;
+    const r = project(dist)!;
+    // Centre the projected box, slightly high: the player bar is at the bottom
+    const half = Math.tan((fovDeg * Math.PI) / 360) * dist;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    target.addScaledVector(right, ((r.x0 + r.x1) / 2) * half * aspect);
+    target.addScaledVector(up, ((r.y0 + r.y1) / 2 - 0.04) * half);
+  }
+  return { target, position: target.clone().addScaledVector(dir, dist) };
+}
+
+/** Half-size of the square that holds the layout, for fitting the shadow map. */
+export function layoutExtent(info: LayoutInfo): { x: number; z: number; r: number } {
+  const { bounds: b } = occupancy(info);
+  return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, r: Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2 + 6 };
 }

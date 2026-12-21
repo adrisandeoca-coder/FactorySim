@@ -110,12 +110,16 @@ export function LiveAnimationOverlay() {
   const localFlowCounts = useRef<Record<string, number>>({});
   const dashOffRef = useRef(0);
   const nextIdRef = useRef(0);
-  const processedRef = useRef(0);
+  const lastEventRef = useRef<StreamedEvent | null>(null);
   const pendingRef = useRef<Resolved[]>([]);
   const colorMapRef = useRef(new Map<string, string>());
   const colorIdxRef = useRef(0);
 
   const { getNodes, getEdges, getViewport } = useReactFlow();
+  // The loop outlives renders, and React Flow swaps this function once its
+  // viewport is ready; an old copy would draw at zoom 1, away from the nodes
+  const getViewportRef = useRef(getViewport);
+  getViewportRef.current = getViewport;
 
   // Register animation canvas for direct frame capture
   useEffect(() => {
@@ -261,8 +265,10 @@ export function LiveAnimationOverlay() {
 
   useEffect(() => {
     if (recentEvents.length === 0) return;
-    const newEvts = recentEvents.slice(processedRef.current);
-    processedRef.current = recentEvents.length;
+    // The list is capped, so new events are those after the last one seen
+    const seen = lastEventRef.current ? recentEvents.lastIndexOf(lastEventRef.current) : -1;
+    const newEvts = recentEvents.slice(seen + 1);
+    lastEventRef.current = recentEvents[recentEvents.length - 1];
     if (newEvts.length === 0) return;
 
     const nodes = getNodes();
@@ -327,7 +333,7 @@ export function LiveAnimationOverlay() {
       ctx.scale(dpr, dpr);
 
       // ── Apply viewport transform (zoom/pan aware) ──
-      const vp = getViewport();
+      const vp = getViewportRef.current();
       ctx.translate(vp.x, vp.y);
       ctx.scale(vp.zoom, vp.zoom);
 
@@ -602,7 +608,7 @@ export function LiveAnimationOverlay() {
     };
 
     animRef.current = requestAnimationFrame(tick);
-  }, [buildEdges, getColor, getViewport]);
+  }, [buildEdges, getColor]);
 
   // Cleanup on unmount
   useEffect(() => {

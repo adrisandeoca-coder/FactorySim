@@ -733,11 +733,59 @@ select { font-family: inherit; }
 .eng-tooltip .font-mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
 
 /* ── Phones (see useIsPhone / PhoneShell) ───────────────────────────── */
-/* Live/replay view: keep the 3D view and the phone playback strip only */
-.sim-hud-light.is-phone > *:not(.keep-on-phone) { display: none !important; }
 @media (max-width: 767px) {
   html, body { overflow-x: hidden; }
   .phone-kpis .dock-panel, .phone-kpis > * { min-width: 0; }
   /* Wide tables scroll inside their panel rather than the whole page */
   .phone-shell .dock-panel { overflow-x: auto; }
 }
+
+/* ── Replay player and live figures over the 3D view ────────────────── */
+.replay-bar {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 20;
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  background: rgba(255,255,255,0.96); border: 1px solid #C5CCD6; border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15,23,42,0.12); font-size: 13px; color: #334155;
+}
+.replay-btn {
+  flex-shrink: 0; min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 6px; background: transparent; color: #334155; font-weight: 600; font-size: 13px;
+}
+.replay-btn:hover { background: #E8EEF6; }
+.replay-btn.is-text { padding: 0 10px; }
+.replay-btn.is-primary { min-width: 40px; background: var(--blue); color: #fff; }
+.replay-btn.is-primary:hover { background: var(--blue-hover); }
+.replay-time { flex-shrink: 0; min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: #0F172A; }
+.replay-time.is-end { text-align: left; font-weight: 400; color: #64748B; }
+.replay-speed { flex-shrink: 0; height: 32px; padding: 0 4px; border: 1px solid #C5CCD6; border-radius: 6px; background: #fff; font-size: 13px; color: #334155; }
+.replay-scrub { flex: 1; min-width: 60px; height: 32px; margin: 0; appearance: none; background: transparent; cursor: pointer; }
+.replay-scrub::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--blue) var(--pct), #D5DCE6 var(--pct)); }
+.replay-scrub::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--blue) var(--pct), #D5DCE6 var(--pct)); }
+.replay-scrub::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
+.replay-scrub::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
+.live-figures {
+  position: absolute; left: 12px; top: 12px; z-index: 20; max-width: calc(100% - 72px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; padding: 7px 12px;
+  background: rgba(255,255,255,0.94); border: 1px solid #C5CCD6; border-radius: 8px;
+  font-size: 13px; color: #475569; font-variant-numeric: tabular-nums;
+}
+.live-figures b { color: #0F172A; font-weight: 600; }
+.live-figures .is-failed, .live-figures .is-failed b { color: #B91C1C; }
+.live-figures button { border: 0; padding: 0; background: none; color: #B45309; font-size: 13px; }
+.live-figures button b { color: inherit; }
+.live-figures button:hover { text-decoration: underline; }
+.layout-switch { margin-left: auto; display: flex; flex-shrink: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.layout-switch button { padding: 4px 12px; font-size: 12px; font-weight: 500; color: var(--t2); background: #fff; border: 0; white-space: nowrap; }
+.layout-switch button + button { border-left: 1px solid var(--border); }
+.layout-switch button[aria-pressed="true"] { background: var(--blue-bg); color: var(--blue-hover); }
+.phone-stage { height: min(98vw, 54vh); min-height: 280px; }
+.phone-heading { margin: 4px 2px -4px; font-size: 13px; font-weight: 600; color: var(--t2); }
+.sim-hud-light.is-phone .live-figures { gap: 2px 12px; left: 8px; top: 8px; padding: 6px 10px; }
+.sim-hud-light.is-phone .live-figures .is-optional { display: none; }
+.sim-hud-light.is-phone .replay-bar { left: 8px; right: 8px; bottom: 8px; padding: 6px; }
+.sim-hud-light.is-phone .replay-btn { min-width: 44px; height: 44px; }
+.sim-hud-light.is-phone .replay-scrub, .sim-hud-light.is-phone .replay-speed { height: 44px; }
+.sim-hud-light.is-phone .replay-time.is-end { display: none; }
+.replay-bar :focus-visible, .live-figures :focus-visible, .layout-switch :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.phone-shell .space-y-6 > * + * { margin-top: 12px !important; }
+.phone-shell .phone-action-bar + * { margin-top: 0 !important; } /* the bar is fixed, it takes no room */
