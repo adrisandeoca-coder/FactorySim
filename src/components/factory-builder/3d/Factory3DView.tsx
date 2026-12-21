@@ -12,6 +12,7 @@ import { M } from './shared/materials';
 import { productColorNum, PRODUCT_PALETTE, type ProductRef } from '../../../utils/productColors';
 import { StationWorker, Walker, type HumanState } from './shared/HumanBehaviour';
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
+import { FABKIT_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
 import { useIsPhone, isPhoneNow } from '../../../hooks/useIsPhone';
@@ -2145,6 +2146,7 @@ function rebuildSurroundings(s: { scene: THREE.Scene; surroundings: THREE.Group 
 export function Factory3DView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const isPhone = useIsPhone();
+  const [fabkitLoads, setFabkitLoads] = useState(0);
   const [scenery, setScenery] = useState<boolean>(() => {
     try { return localStorage.getItem('fs3d-scenery') !== 'off'; } catch { return true; }
   });
@@ -3282,6 +3284,14 @@ export function Factory3DView() {
         }
         state.operatorAnimation.update(safeDt, elapsed);
       }
+      // Detailed machines run while their station works (and in the design view)
+      {
+        const live = liveState.isReplaying || useSimulationStore.getState().isRunning;
+        state.nodeGroups.forEach((group) => {
+          const motion = group.userData.fabkitMotion as FabKitMotion | undefined;
+          motion?.update(safeDt, !live || liveState.stationStates[group.userData.nodeName] === 'processing');
+        });
+      }
       // Robot cells: program runs while the station processes, parks / holds / stops otherwise
       {
         const live = liveState.isReplaying || useSimulationStore.getState().isRunning;
@@ -3573,6 +3583,7 @@ export function Factory3DView() {
       }
     }
 
+    let rebuilt = false;
     // Add or update nodes
     nodes.forEach(n => {
       const pos = positions3d.get(n.id)!;
@@ -3583,7 +3594,9 @@ export function Factory3DView() {
         const group = s.nodeGroups.get(n.id)!;
         // Check if library model changed — if so, rebuild
         if ((n.libraryModelId || '') !== (group.userData.libraryModelId || '') ||
+            (group.userData.fabkitPending && isFabKitReady(group.userData.fabkitPending)) ||
             (isRackNode(n) && group.userData.rackSig !== rackSignature(n, !model.connections.some(c => c.source === n.id || c.target === n.id)))) {
+          if (group.userData.fabkitPending) rebuilt = true;
           s.scene.remove(group);
           group.traverse((obj: any) => {
             if (obj.isMesh) {
@@ -3601,6 +3614,8 @@ export function Factory3DView() {
         // Create new — use library override or name-based variant for stations/buffers/merges
         let rack: RackWarehouse | null = null;
         let group: THREE.Group;
+        const fabkit = PEOPLE_TYPES.has(n.type) ? undefined : FABKIT_BY_LIBRARY_ID[n.libraryModelId || ''];
+        const detailed = !!fabkit && isFabKitReady(fabkit) && !isRackNode(n);
         if (isRackNode(n)) {
           // Pallet racks from the element's layout (same geometry as the engine)
           // Standalone (no connections) = a distribution centre: draw its dock doors
@@ -3613,10 +3628,17 @@ export function Factory3DView() {
           group.userData.rackDesignMoves = initialMoves(rackLayoutOf(n.data), n.data?.skus || [], equipment);
           rack.showAt({ moves: group.userData.rackDesignMoves }, 0);
           group.userData.rackMode = 'design';
+        } else if (detailed) {
+          group = buildFabKit(fabkit);
         } else {
           group = n.type === 'operator' && !n.libraryModelId
             ? buildOperatorCrew(Math.round(n.data?.count ?? 1), n.id)
             : getNodeBuilder(n.type, n.name, n.libraryModelId)();
+        }
+        if (fabkit && !detailed) {
+          // The built-in machine stands in until the detailed one has loaded
+          group.userData.fabkitPending = fabkit;
+          loadFabKit(fabkit).then(() => setFabkitLoads(v => v + 1), (err) => { console.warn('Detailed machine not available, keeping the built-in one:', err); group.userData.fabkitPending = undefined; });
         }
         group.userData.nodeId = n.id;
         group.userData.nodeType = n.type;
@@ -3625,7 +3647,7 @@ export function Factory3DView() {
         group.position.set(x3d, 0, z3d);
 
         // Add glass enclosure + interior light to stations that don't have one
-        if (n.type === 'station' && !group.getObjectByName('interiorLight')) {
+        if (n.type === 'station' && !detailed && !group.getObjectByName('interiorLight')) {
           // Glass side panels — scaled from shared geometry
           const glassL = new THREE.Mesh(GLASS_GEO, GLASS_MAT);
           glassL.scale.set(0.02, 0.8, 1.0);
@@ -3647,7 +3669,7 @@ export function Factory3DView() {
         // Real-world scale (1 unit = 1 m). Most machine models are built
         // close to life size, but people, robots and vehicles were modelled
         // at roughly half size, which made machines look gigantic.
-        if (!rack && !PEOPLE_TYPES.has(n.type) && !FLOW_ALIGNED_MODELS.has(n.libraryModelId || '')) {
+        if (!rack && !detailed && !PEOPLE_TYPES.has(n.type) && !FLOW_ALIGNED_MODELS.has(n.libraryModelId || '')) {
           if (!group.userData.robotCell) paintMachine(group, n.libraryModelId || n.type);
         }
         const realScale = REAL_SCALE[n.type];
@@ -3969,9 +3991,12 @@ export function Factory3DView() {
     if (!s.framed && nodes.length > 0) {
       frameView(s, 'intro');
       s.framed = true;
+    } else if (rebuilt && !s.userMovedCamera) {
+      // Detailed machines arrived with other dimensions: settle on the new fit
+      frameView(s, 'glide');
     }
 
-  }, [model.stations, model.buffers, model.extraNodes, model.connections]);
+  }, [model.stations, model.buffers, model.extraNodes, model.connections, fabkitLoads]);
 
   // ── Sync floor plan background image onto ground plane ─────────────────────
 

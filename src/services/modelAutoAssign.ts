@@ -32,20 +32,20 @@ const NAME_PATTERNS: NamePattern[] = [
   { match: /\bscara\b/i, modelKey: 'scara-robot' },
   { match: /\bpalletiz/i, modelKey: 'palletizer-robot' },
   { match: /\bkuka|abb|fanuc|6.?axis\b/i, modelKey: 'industrial-robot' },
-  { match: /\b(pick.?(and.?)?place|p&p|robot arm|robotic\s*cell)\b/i, modelKey: 'pick-and-place-robot' },
+  { match: /\b(pick\W{0,3}(and\W{0,2})?place|p&p|robot arm|robotic\s*cell)\b/i, modelKey: 'pick-and-place-robot' },
   { match: /\brobot\b/i, modelKey: 'industrial-robot' },
 
   // Manufacturing processes
   { match: /\b(cnc.*lathe|lathe|turning)\b/i, modelKey: 'cnc-lathe' },
-  { match: /\b(cnc|mill|milling|machining)\b/i, modelKey: 'cnc-mill' },
+  { match: /\b(wash|rins|clean|degrease|pre-?treat)/i, modelKey: 'washer' },
+  { match: /\b(grind|polish|deburr|finish(ing)?\b)/i, modelKey: 'grinding-machine' },
+  { match: /\b(cnc|mill|milling|machining|drill|boring)\b|\bdrill/i, modelKey: 'cnc-mill' },
+  { match: /\b(oven|furnace|heat(ing)?\b(?!.?exchang)|reflow|pasteuri|bak(e|ing)|cur(e|ing)|dry(er|ing)|temper|anneal)/i, modelKey: 'oven-furnace' },
   { match: /\b(laser|cut|cutting|saw)/i, modelKey: 'laser-cutter' },
   { match: /\bweld/i, modelKey: 'welding-station' },
-  { match: /\b(paint|spray|coat)/i, modelKey: 'paint-booth' },
-  { match: /\bpress\b/i, modelKey: 'press' },
-  { match: /\b(wash|clean|degrease)/i, modelKey: 'washer' },
-  { match: /\b(oven|furnace|heat.?treat|temper|anneal)/i, modelKey: 'oven-furnace' },
+  { match: /\b(paint|spray|coat|primer|e-?coat)/i, modelKey: 'paint-booth' },
+  { match: /\b(press\b|stamp|punch|bend|forming)/i, modelKey: 'press' },
   { match: /\b(injection|mold)/i, modelKey: 'injection-molder' },
-  { match: /\b(grind|polish|deburr)/i, modelKey: 'grinding-machine' },
   { match: /\b(die.?cast)/i, modelKey: 'die-casting-machine' },
   { match: /\b(3d.?print|additive|fdm)/i, modelKey: '3d-printer' },
 
@@ -55,7 +55,7 @@ const NAME_PATTERNS: NamePattern[] = [
   { match: /\b(workbench|bench)/i, modelKey: 'workbench' },
 
   // Packaging / labeling
-  { match: /\b(packag|wrap|seal|cartoner)/i, modelKey: 'packaging-machine' },
+  { match: /\b(pack|wrap|seal|carton|fill|capp|bottl(e\b|ing))/i, modelKey: 'packaging-machine' },
   { match: /\b(label|print)/i, modelKey: 'packaging-machine' },
 
   // Conveyors
@@ -92,7 +92,7 @@ const NAME_PATTERNS: NamePattern[] = [
   { match: /\b(tow|tractor)/i, modelKey: 'tow-tractor' },
   { match: /\b(pallet.?jack|pump.?truck)/i, modelKey: 'pallet-jack' },
   { match: /\breach.?truck/i, modelKey: 'reach-truck' },
-  { match: /\bcart/i, modelKey: 'transfer-cart' },
+  { match: /\bcarts?\b/i, modelKey: 'transfer-cart' },
 
   // People
   { match: /\b(supervisor|foreman|manager)/i, modelKey: 'supervisor' },
@@ -179,12 +179,37 @@ const TYPE_DEFAULTS: Partial<Record<NodeType, string[]>> = {
 
 const VALID_KEYS = new Set(MODEL_LIBRARY.map((m: ModelLibraryEntry) => m.id));
 
-function pickByName(name: string): string | null {
+const CATEGORY_OF = new Map(MODEL_LIBRARY.map((m: ModelLibraryEntry) => [m.id, m.category]));
+
+// A name can mention a process the node does not perform: "Shipping" is a work
+// station, not a container, and the buffer "Post-CNC" is not a CNC machine.
+const NOT_A_STATION = new Set<string>(['containers', 'vehicles', 'infrastructure', 'warehousing', 'people']);
+const NOT_A_HOLDING_PLACE = new Set<string>(['machines', 'processing', 'robots', 'furniture', 'people']);
+
+const NOT_A_LINE_END = new Set<string>([...NOT_A_HOLDING_PLACE, 'infrastructure']);
+
+function pickByName(name: string, exclude?: Set<string>): string | null {
   if (!name) return null;
   for (const p of NAME_PATTERNS) {
-    if (p.match.test(name) && p.modelKey && VALID_KEYS.has(p.modelKey)) return p.modelKey;
+    if (!p.match.test(name) || !VALID_KEYS.has(p.modelKey)) continue;
+    if (exclude?.has(CATEGORY_OF.get(p.modelKey) ?? '')) continue;
+    return p.modelKey;
   }
   return null;
+}
+
+const ALL_CATEGORIES = [...new Set(CATEGORY_OF.values())];
+
+/**
+ * Extra nodes already say what they are, so a name may only choose between
+ * models of the same kind: "CNC Operator" stays a person. The ends of a line
+ * are looser (a truck, a dock), but never a machine or a whole building.
+ */
+function excludedFor(type: NodeType): Set<string> | undefined {
+  if (type === 'source' || type === 'sink') return NOT_A_LINE_END;
+  const kinds = (TYPE_DEFAULTS[type] ?? []).map((id) => CATEGORY_OF.get(id));
+  if (kinds.length === 0) return undefined;
+  return new Set(ALL_CATEGORIES.filter((c) => !kinds.includes(c)));
 }
 
 function pickByType(type: NodeType, counter: number): string | null {
@@ -224,20 +249,20 @@ export function autoAssignLibraryModels(
 
   for (const s of target.stations) {
     if (!opts.force && s.libraryModelId) continue;
-    const byName = pickByName(s.name);
+    const byName = pickByName(s.name, NOT_A_STATION);
     s.libraryModelId = byName ?? pickByType('station', nextCounter('station')) ?? 'cnc-mill';
   }
 
   for (const b of target.buffers) {
     if (!opts.force && b.libraryModelId) continue;
-    const byName = pickByName(b.name);
+    const byName = pickByName(b.name, NOT_A_HOLDING_PLACE);
     b.libraryModelId = byName ?? pickByType('buffer', nextCounter('buffer')) ?? 'accumulation-conveyor';
   }
 
   for (const e of target.extraNodes) {
     if (!opts.force && e.libraryModelId) continue;
     const dataName = (e.data as { name?: string })?.name ?? '';
-    const byName = pickByName(dataName);
+    const byName = pickByName(dataName, excludedFor(e.type));
     e.libraryModelId = byName ?? pickByType(e.type, nextCounter(e.type)) ?? undefined;
   }
 
