@@ -1,4 +1,5 @@
-import html2canvas from 'html2canvas';
+// Loaded on first capture: it is not needed to show the page
+const loadHtml2canvas = () => import('html2canvas').then((m) => m.default);
 
 /**
  * WebGL canvases (the 3D view) are skipped: they render without
@@ -24,7 +25,7 @@ export async function captureScreenshot(
   element: HTMLElement,
   filename: string = 'screenshot.png'
 ): Promise<void> {
-  const canvas = await html2canvas(element, {
+  const canvas = await (await loadHtml2canvas())(element, {
     backgroundColor: '#ffffff',
     scale: 2, // retina quality — user-requested download
     useCORS: true,
@@ -48,7 +49,7 @@ export async function captureToBase64(
   scale = 1,
 ): Promise<string> {
   // Background captures (run artifacts, frames) at 1× — 2× quadrupled the work
-  const canvas = await html2canvas(element, {
+  const canvas = await (await loadHtml2canvas())(element, {
     backgroundColor,
     scale,
     useCORS: true,

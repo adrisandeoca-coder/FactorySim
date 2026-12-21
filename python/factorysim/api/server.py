@@ -119,11 +119,12 @@ class JsonRpcServer:
         Params:
             model: Factory model definition
             options: Simulation options (duration, seed, replications, trace_mode, etc.)
+            run_id: Optional caller-chosen ID, echoed in progress notifications
         """
         model = params.get("model", {})
         options = params.get("options", {})
 
-        run_id = str(uuid.uuid4())[:8]
+        run_id = params.get("run_id") or str(uuid.uuid4())[:8]
 
         config = SimulationConfig(
             duration=options.get("duration", 28800),

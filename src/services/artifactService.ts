@@ -5,7 +5,6 @@
 
 import { captureToBase64, eventsToCSV } from './screenshotService';
 import { getElement, getCachedImage } from './elementRegistry';
-import { generateModelExcelBase64 } from './modelExcelExporter';
 import { useLiveSimulationStore } from '../stores/liveSimulationStore';
 import type { FactoryModel, SimulationResult } from '../types';
 import { createLogger } from './logger';
@@ -114,6 +113,7 @@ export async function saveRunArtifacts(opts: RunArtifactOptions): Promise<string
 
   // 7. FactorySim_Import_Template.xlsx — model-specific re-importable Excel
   try {
+    const { generateModelExcelBase64 } = await import('./modelExcelExporter');
     const excelBase64 = generateModelExcelBase64(model);
     if (excelBase64) {
       files.push({ name: 'FactorySim_Import_Template.xlsx', content: excelBase64, encoding: 'base64' });

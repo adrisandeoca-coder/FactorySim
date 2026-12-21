@@ -331,7 +331,7 @@ export function LiveAnimationOverlay() {
       ctx.translate(vp.x, vp.y);
       ctx.scale(vp.zoom, vp.zoom);
 
-      const dt = Math.min(now - lastTimeRef.current, 50);
+      const dt = Math.max(0, Math.min(now - lastTimeRef.current, 50));
       lastTimeRef.current = now;
 
       const edges = buildEdges();

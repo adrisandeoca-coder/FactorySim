@@ -16,7 +16,6 @@ import { QualityScrapChart } from './QualityScrapChart';
 import { WipTrendChart } from './WipTrendChart';
 import { WidgetConfigurator } from './WidgetConfigurator';
 import { GanttScheduleView } from './GanttScheduleView';
-import { SankeyChart } from './SankeyChart';
 import { CycleTimePareto } from './CycleTimePareto';
 import { ThroughputWaterfall } from './ThroughputWaterfall';
 import { BufferSparklines } from './BufferSparklines';
@@ -26,7 +25,6 @@ import { MaintenanceChart } from './MaintenanceChart';
 import { ValueStreamMap } from './ValueStreamMap';
 import { exportTimelapse } from '../../services/timelapseExporter';
 import { downloadPDFReport } from '../../services/pdfReportExporter';
-import { downloadPPTXReport } from '../../services/pptxReportExporter';
 import { useSimulationStore, formatPercentage, formatDuration } from '../../stores/simulationStore';
 import { ResultsSummary } from './ResultsSummary';
 import { WarehouseResults } from './WarehouseResults';
@@ -43,7 +41,7 @@ import { registerElement, getElement, getCachedImage, setCachedImage, clearCache
 import { saveRunArtifacts } from '../../services/artifactService';
 import { saveModelVersion } from '../common/ModelVersionHistory';
 import { downloadReport } from '../../services/reportExporter';
-import { captureAllTabScreenshots } from '../../services/tabScreenshotCapture';
+import { captureAllTabScreenshots, savesRunFolders } from '../../services/tabScreenshotCapture';
 import { buildStateTimeline, getTimelineDuration } from '../../services/replayTimelineBuilder';
 import { getCachedResult, cacheResult } from '../../services/resultCache';
 import { createLogger } from '../../services/logger';
@@ -51,6 +49,8 @@ import { createLogger } from '../../services/logger';
 const log = createLogger('Dashboard');
 import { ReplayPlayer } from './ReplayPlayer';
 import { useIsPhone } from '../../hooks/useIsPhone';
+// Plotly is about 4 MB, so the flow chart loads after the results are on screen
+const SankeyChart = lazy(() => import('./SankeyChart').then(m => ({ default: m.SankeyChart })));
 const Factory3DView = lazy(() =>
   import('../factory-builder/3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
 );
@@ -183,7 +183,7 @@ export function Dashboard() {
   const artifactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const earlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!lastResult || !dashboardRef.current) return;
+    if (!lastResult || !dashboardRef.current || !savesRunFolders()) return;
 
     // Deduplicate: skip if this result was already saved (e.g. Dashboard
     // unmounted and remounted with the same lastResult still in the store).
@@ -402,7 +402,10 @@ export function Dashboard() {
         replications: defaultOptions.replications || 1,
         startDayOfWeek: startDayOfWeek,
         startHour: startHour,
-        streamEvents: true,
+        // A week-long run has 200,000+ events; sending each one live floods the
+        // UI. Progress updates drive the live view, and the 3D replay uses the
+        // events that come back with the result.
+        streamEvents: false,
       }) as SimulationResult;
 
       // Extract diagnostic snapshots from result (collected by Python engine
@@ -433,7 +436,7 @@ export function Dashboard() {
         requestAnimationFrame(() => setTimeout(resolve, 80))
       );
 
-      for (const snap of diagSnapshots) {
+      for (const snap of savesRunFolders() ? diagSnapshots : []) {
         useLiveSimulationStore.getState().updateFromDiagnostics(snap.diagnostics, snap.currentTime);
         setSimulationProgress(snap.threshold);
         await waitForRender();
@@ -699,7 +702,7 @@ export function Dashboard() {
                       <div className="px-3 pt-2 pb-1 text-label">{t('Report')}</div>
                       {([
                         ['PDF report', 'Executive summary via print dialog', () => downloadPDFReport(lastResult, model)],
-                        ['PowerPoint', 'Slides with KPIs and charts', () => downloadPPTXReport(lastResult, model)],
+                        ['PowerPoint', 'Slides with KPIs and charts', () => import('../../services/pptxReportExporter').then(m => m.downloadPPTXReport(lastResult, model))],
                         ['HTML report', 'Standalone page with charts', () => downloadReport(lastResult, model.name || 'Factory', model)],
                       ] as const).map(([label, hint, fn]) => (
                         <button key={label} onClick={() => { fn(); setShowLogMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-gray-50">
@@ -1385,7 +1388,9 @@ function renderWidget(config: DashboardWidgetConfig, kpis: KPIData, model: any, 
       return (
         <Card key={config.id}>
           <CardHeader title={t('Material Flow')} subtitle={t('Sankey diagram — link width proportional to throughput')} />
-          <SankeyChart kpis={kpis} model={model} result={result ?? null} />
+          <Suspense fallback={<div style={{ minHeight: 320, padding: 24, color: 'var(--t3)' }}>{t('Loading…')}</div>}>
+            <SankeyChart kpis={kpis} model={model} result={result ?? null} />
+          </Suspense>
         </Card>
       );
     case 'cycle-time-pareto':

@@ -1,26 +1,29 @@
 import React from 'react';
-import { useI18n } from './i18n';
+import { useI18n, t } from './i18n';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { Layout } from './components/layout/Layout';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OnboardingTour } from './components/common/OnboardingTour';
 import { KeyboardShortcutsPanel } from './components/common/KeyboardShortcuts';
 import { Dashboard } from './components/dashboards/Dashboard';
-import { FactoryBuilder } from './components/factory-builder/FactoryBuilder';
-import { ScenarioManager } from './components/scenarios/ScenarioManager';
-import { CodeEditor } from './components/code-editor/CodeEditor';
-import { DataSync } from './components/data-sync/DataSync';
-import { OrderManager } from './components/orders/OrderManager';
-import { Settings } from './components/Settings';
-import { ParameterSweep } from './components/sweep/ParameterSweep';
-import { PluginManager } from './components/plugins/PluginManager';
-import { ExperimentManager } from './components/experiment/ExperimentManager';
-import { HierarchyManager } from './components/hierarchy/HierarchyManager';
-import { ScenarioViewer } from './components/scenario-viewer/ScenarioViewer';
 import { useAppStore } from './stores/appStore';
 import { useModelStore } from './stores/modelStore';
 import { useLiveSimulationStore } from './stores/liveSimulationStore';
 import { LiveSimulationView } from './components/dashboards/LiveSimulationView';
+
+// Only Run & Results loads up front. The other tabs (code editor, charts, 3D
+// world…) are several MB and load the first time they are opened.
+const FactoryBuilder = React.lazy(() => import('./components/factory-builder/FactoryBuilder').then((m) => ({ default: m.FactoryBuilder })));
+const ScenarioManager = React.lazy(() => import('./components/scenarios/ScenarioManager').then((m) => ({ default: m.ScenarioManager })));
+const CodeEditor = React.lazy(() => import('./components/code-editor/CodeEditor').then((m) => ({ default: m.CodeEditor })));
+const DataSync = React.lazy(() => import('./components/data-sync/DataSync').then((m) => ({ default: m.DataSync })));
+const OrderManager = React.lazy(() => import('./components/orders/OrderManager').then((m) => ({ default: m.OrderManager })));
+const Settings = React.lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })));
+const ParameterSweep = React.lazy(() => import('./components/sweep/ParameterSweep').then((m) => ({ default: m.ParameterSweep })));
+const PluginManager = React.lazy(() => import('./components/plugins/PluginManager').then((m) => ({ default: m.PluginManager })));
+const ExperimentManager = React.lazy(() => import('./components/experiment/ExperimentManager').then((m) => ({ default: m.ExperimentManager })));
+const HierarchyManager = React.lazy(() => import('./components/hierarchy/HierarchyManager').then((m) => ({ default: m.HierarchyManager })));
+const ScenarioViewer = React.lazy(() => import('./components/scenario-viewer/ScenarioViewer').then((m) => ({ default: m.ScenarioViewer })));
 
 // P9 — Standalone popout animation view
 function PopoutAnimationView() {
@@ -113,6 +116,7 @@ function App() {
       <ErrorBoundary>
         <OnboardingTour />
         <KeyboardShortcutsPanel />
+        <React.Suspense fallback={<div role="status" style={{ padding: 32, textAlign: 'center', color: 'var(--t3)' }}>{t('Loading…')}</div>}>
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<Dashboard />} />
@@ -128,6 +132,7 @@ function App() {
           <Route path="/hierarchy" element={<HierarchyManager />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
+        </React.Suspense>
       </ErrorBoundary>
     </Layout>
   );

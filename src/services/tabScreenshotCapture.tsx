@@ -54,10 +54,17 @@ const TAB_COMPONENTS: Array<{
 ];
 
 /**
+ * Run folders with screenshots exist only on desktop. In the browser build the
+ * captures would be thrown away after making every visitor wait for them.
+ */
+export const savesRunFolders = (): boolean => !window.factorySim?.engine;
+
+/**
  * Capture screenshots of all tabs that don't already have a cached image.
  * Each tab is rendered offscreen in a hidden container, captured, then unmounted.
  */
 export async function captureAllTabScreenshots(): Promise<void> {
+  if (!savesRunFolders()) return;
   for (const tab of TAB_COMPONENTS) {
     // Skip if already cached this session
     if (getCachedImage(tab.cacheKey)) continue;

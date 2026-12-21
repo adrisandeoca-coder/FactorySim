@@ -1130,6 +1130,11 @@ declare global {
         deleteModel: (id: string) => Promise<void>;
         exportModel: (id: string, format: 'json' | 'python') => Promise<string>;
       };
+      /** Browser build only: the engine loads after the page */
+      engine?: {
+        getState: () => { phase: 'loading' | 'ready' | 'error'; message: string };
+        onState: (cb: () => void) => () => void;
+      };
       code?: {
         exportModel: (model: FactoryModel, options?: Record<string, unknown>) => Promise<string>;
         scriptBuild?: (code: string) => Promise<ScriptResult>;

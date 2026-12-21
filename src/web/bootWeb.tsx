@@ -12,6 +12,9 @@ import { isPhoneNow } from '../hooks/useIsPhone';
 
 export function bootWeb(): void {
   installWebBridge();
+  // Fetch the engine and the 3D view the page opens on side by side
+  engine.start();
+  void import('../components/factory-builder/3d/Factory3DView').catch(() => undefined);
   document.documentElement.classList.add('factorysim-web');
 
   const { model, loadTemplate } = useModelStore.getState();

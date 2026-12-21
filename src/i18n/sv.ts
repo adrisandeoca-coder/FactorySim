@@ -175,6 +175,8 @@ export const sv: Record<string, string> = {
   "Energy Modeling": "Energimodellering",
   "Energy usage (kWh), cost, and CO2 by station": "Energiförbrukning (kWh), kostnad och CO2 per station",
   "Engine not connected": "Motorn ej ansluten",
+  "Engine starting…": "Motorn startar…",
+  "Loading…": "Laddar…",
   "Engine ready (SimPy)": "Motorn redo (SimPy)",
   "Engine:": "Motor:",
   "Engineer": "Ingenjör",
