@@ -9,19 +9,59 @@ import { engine, installWebBridge, type EngineState } from './webBridge';
 import { useModelStore } from '../stores/modelStore';
 import { templates } from '../components/factory-builder/TemplateSelector';
 import { isPhoneNow } from '../hooks/useIsPhone';
+import { useAppStore } from '../stores/appStore';
+import { readLink } from '../services/shareLink';
+import { keepLastModel, mayReopen, readLastModel } from './lastModel';
 
-export function bootWeb(): void {
+export async function bootWeb(): Promise<void> {
   installWebBridge();
   // Fetch the engine and the 3D view the page opens on side by side
   engine.start();
   void import('../components/factory-builder/3d/Factory3DView').catch(() => undefined);
   document.documentElement.classList.add('factorysim-web');
 
-  const { model, loadTemplate } = useModelStore.getState();
-  if (!model.stations?.length) {
-    const flowLine = templates.find((t) => t.id === 'flow-line');
-    if (flowLine) loadTemplate(flowLine);
+  // Pasting a model link into an open tab only changes the part after the #
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash.startsWith('#m=')) window.location.reload();
+  });
+  await openFirstModel();
+}
+
+/** What the page opens on: the model in the link, else the last one, else the Flow Line. */
+async function openFirstModel(): Promise<void> {
+  const store = useModelStore.getState();
+  const { addToast } = useAppStore.getState();
+  const link = await readLink(window.location.search, window.location.hash);
+  const last = readLastModel();
+
+  if (link) {
+    // The link has done its job: a refresh should keep later edits
+    window.history.replaceState(null, '', `${window.location.pathname}#/dashboard`);
   }
+  if (link && 'model' in link) {
+    if (last?.edited) {
+      // Never let a link replace the user's own work
+      store.setModel(last.model);
+      try {
+        await useModelStore.getState().saveModel();
+        addToast({ type: 'info', message: `Your own model "${last.model.name}" is kept under File, Open`, duration: 20000 });
+      } catch { /* storage full or off */ }
+    }
+    store.setModel(link.model);
+    addToast({ type: 'success', message: `Opened "${link.model.name}"` });
+    keepLastModel(false);
+    return;
+  }
+  if (link && 'error' in link) addToast({ type: 'error', message: link.error, duration: 30000 });
+
+  if (last && mayReopen()) {
+    store.setModel(last.model);
+    keepLastModel(last.edited);
+    return;
+  }
+  const flowLine = templates.find((t) => t.id === 'flow-line');
+  if (flowLine) store.loadTemplate(flowLine);
+  keepLastModel(false);
 }
 
 export function WebEngineBanner() {
@@ -46,7 +86,7 @@ export function WebEngineBanner() {
       style={{
         position: 'fixed', zIndex: 9999, maxWidth: 420,
         // Phones: under the top bar, clear of the Run bar at the bottom
-        ...(isPhoneNow() ? { top: 56, left: 10, right: 10 } : { left: 16, bottom: 34 }),
+        ...(isPhoneNow() ? { top: 60, left: 10, right: 10 } : { left: 16, bottom: 34 }),
         background: '#fff', border: `1px solid ${colour}`, borderRadius: 6,
         boxShadow: '0 4px 16px rgba(15,23,42,.15)', padding: '10px 14px',
         font: '13px/1.4 Inter, system-ui, sans-serif', color: '#0f172a',

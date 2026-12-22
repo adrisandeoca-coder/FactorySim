@@ -89,6 +89,7 @@ nav.scrolled { box-shadow: 0 1px 12px rgba(0,0,0,0.08); }
   transition: color 0.2s;
 }
 .nav-links a:hover { color: var(--gray-900); }
+.nav-links a.btn-primary, .nav-links a.btn-primary:hover { color: #fff; }
 .btn {
   display: inline-flex;
   align-items: center;
@@ -506,7 +507,7 @@ footer a {
   text-decoration: none;
 }
 footer a:hover { color: var(--gray-700); }
-.footer-links {
+.footer-links { flex-wrap: wrap;
   display: flex;
   gap: 1.5rem;
   justify-content: center;
@@ -648,13 +649,16 @@ footer a:hover { color: var(--gray-700); }
   .community-grid { grid-template-columns: 1fr; }
   .use-case-grid { grid-template-columns: 1fr; }
   .quick-start-grid { grid-template-columns: 1fr; }
-  .nav-links a:not(.btn) { display: none; }
+  /* Phones cannot install the desktop app, and the button ran off the screen */
+  .nav-links a:not(.btn), .nav-links a.btn-primary { display: none; }
   .hero-content { max-width: 100%; }
   .hero { padding: 120px 1.5rem 60px; }
   .hero-overlay {
     background: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.85) 100%);
   }
 }
+  .hero .hero-examples, .hero-examples { margin: 18px 0 22px; font-size: 15px; line-height: 1.9; }
+  .hero-examples a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -699,6 +703,7 @@ footer a:hover { color: var(--gray-700); }
         Download for Free
       </a>
     </div>
+    <p class="hero-examples">Or open an example: <a href="./app/?example=u-cell">U-Cell</a> &middot; <a href="./app/?example=cnc-setup-heavy">CNC Machine Shop</a> &middot; <a href="./app/?example=automotive-paint-shop">Automotive Paint Shop</a> &middot; <a href="./app/?example=food-bottling">Beverage Bottling</a> &middot; <a href="./app/?example=asrs-dc">High-bay Warehouse</a></p>
     <div class="hero-proof">
       <span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>

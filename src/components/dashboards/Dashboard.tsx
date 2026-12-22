@@ -29,7 +29,7 @@ import { useSimulationStore, formatPercentage, formatDuration } from '../../stor
 import { ResultsSummary } from './ResultsSummary';
 import { WarehouseResults } from './WarehouseResults';
 import { RibbonContent, RibbonGroup, RibbonButton, RibbonSmallButton, RibbonStack } from '../layout/Ribbon';
-import { Play, Square, RotateCcw, History, Camera, FileDown, SlidersHorizontal } from 'lucide-react';
+import { Play, Square, RotateCcw, History, Camera, FileDown, SlidersHorizontal, LayoutTemplate, Link2 } from 'lucide-react';
 import { useModelStore } from '../../stores/modelStore';
 import { useAppStore } from '../../stores/appStore';
 import { useLiveSimulationStore } from '../../stores/liveSimulationStore';
@@ -49,6 +49,8 @@ import { createLogger } from '../../services/logger';
 const log = createLogger('Dashboard');
 import { ReplayPlayer } from './ReplayPlayer';
 import { useIsPhone } from '../../hooks/useIsPhone';
+import { ShareDialog } from '../common/ShareDialog';
+import { TemplateSelector } from '../factory-builder/TemplateSelector';
 // Plotly is about 4 MB, so the flow chart loads after the results are on screen
 const SankeyChart = lazy(() => import('./SankeyChart').then(m => ({ default: m.SankeyChart })));
 const Factory3DView = lazy(() =>
@@ -92,7 +94,7 @@ function WarningBanners({ warnings }: { warnings: Array<{ severity: string; mess
             <path d="M7 6v3"/>
             <circle cx="7" cy="10.5" r=".75" fill="currentColor" stroke="none"/>
           </svg>
-          <div style={{ flex: 1 }} dangerouslySetInnerHTML={{ __html: w.message }} />
+          <div style={{ flex: 1 }}>{w.message}</div>
         </div>
       ))}
       {hidden > 0 && !expanded && (
@@ -139,6 +141,8 @@ export function Dashboard() {
   const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = useRef(false);
   const dashboardRef = useRef<HTMLDivElement>(null);
+  const [showExamples, setShowExamples] = useState(false);
+  const [showShare, setShowShare] = useState(false);
   const [showLogMenu, setShowLogMenu] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('all');
   // Phones get a stacked layout and a bottom action bar instead of the ribbon
@@ -353,6 +357,8 @@ export function Dashboard() {
       warmupPeriod: defaultOptions.warmupPeriod || 0,
       seed: defaultOptions.seed,
       replications: defaultOptions.replications || 1,
+      startDayOfWeek,
+      startHour,
     };
     const cached = getCachedResult(model, simOptions as any);
     if (cached) {
@@ -731,10 +737,17 @@ export function Dashboard() {
           <RibbonButton icon={<Camera size={26} color="#475569" />} label={t('Screenshot')} onClick={handleScreenshot} title={t('Capture the dashboard as PNG')} />
         </RibbonGroup>
 
+        <RibbonGroup label={t('Model')}>
+          <RibbonButton icon={<LayoutTemplate size={26} color="#1F5FAD" />} label={t('Examples')} disabled={isSimRunning} onClick={() => setShowExamples(true)} title={t('Open a ready-made production line')} />
+          <RibbonButton icon={<Link2 size={26} color="#1F5FAD" />} label={t('Share link')} disabled={!hasSimulatableElements} onClick={() => setShowShare(true)} title={t('Get a link that opens this model in a browser')} />
+        </RibbonGroup>
+
         <RibbonGroup label={t('View')}>
           <RibbonButton icon={<SlidersHorizontal size={26} color="#475569" />} label={t('Customize')} onClick={() => setShowConfigurator(true)} title={t('Choose which panels to show')} />
         </RibbonGroup>
       </RibbonContent>
+      <TemplateSelector isOpen={showExamples} onClose={() => setShowExamples(false)} />
+      <ShareDialog isOpen={showShare} onClose={() => setShowShare(false)} />
 
       {/* Phone: the run controls sit at the bottom, within reach of a thumb */}
       {isPhone && hasSimulatableElements && (

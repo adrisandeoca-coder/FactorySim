@@ -9,7 +9,7 @@ async function main() {
   let WebBanner: React.ComponentType | null = null;
   if (import.meta.env.VITE_WEB && !window.factorySim) {
     const web = await import('./web/bootWeb');
-    web.bootWeb();
+    await web.bootWeb();
     WebBanner = web.WebEngineBanner;
   }
 
