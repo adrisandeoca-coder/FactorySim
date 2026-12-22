@@ -394,6 +394,7 @@ export function Settings() {
                   { name: 'Python', license: 'PSF License', purpose: 'Simulation runtime environment' },
                   { name: 'React', license: 'MIT', purpose: 'User interface framework' },
                   { name: 'Electron', license: 'MIT', purpose: 'Desktop application shell' },
+                  { name: 'FabKit machine models (fabkit.dev)', license: 'CC BY 4.0', purpose: 'Eight detailed 3D machines, simplified for FactorySim' },
                   { name: 'Three.js', license: 'MIT', purpose: '3D visualization engine' },
                   { name: '@react-three/fiber', license: 'MIT', purpose: 'React renderer for Three.js' },
                   { name: '@react-three/drei', license: 'MIT', purpose: 'Three.js helper components' },

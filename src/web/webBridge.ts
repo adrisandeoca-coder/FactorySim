@@ -15,7 +15,7 @@ interface RpcResponse { id: number; result?: unknown; error?: { message: string;
 export type EngineState = { phase: 'loading' | 'ready' | 'error'; message: string };
 
 class BrowserEngine {
-  private worker!: Worker;
+  private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   readonly progress = new Set<Listener<unknown>>();
@@ -23,16 +23,14 @@ class BrowserEngine {
   readonly stateListeners = new Set<Listener<EngineState>>();
   state: EngineState = { phase: 'loading', message: 'Loading simulation engine…' };
 
-  constructor() {
-    this.start();
-  }
-
   private setState(state: EngineState) {
     this.state = state;
     this.stateListeners.forEach((l) => l(state));
   }
 
-  private start() {
+  /** Begins the ~30 MB Python download; safe to call more than once. */
+  start() {
+    if (this.worker) return;
     this.worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent) => {
       const msg = ev.data;
@@ -66,16 +64,18 @@ class BrowserEngine {
   }
 
   call<T = unknown>(method: string, params: object): Promise<T> {
+    this.start();
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      this.worker.postMessage({ id, method, params });
+      this.worker!.postMessage({ id, method, params });
     });
   }
 
   /** A running simulation blocks the worker, so stopping means restarting it. */
   restart() {
-    this.worker.terminate();
+    this.worker?.terminate();
+    this.worker = null;
     this.rejectAll(new Error('Simulation stopped'));
     this.setState({ phase: 'loading', message: 'Restarting simulation engine…' });
     this.start();
@@ -96,6 +96,11 @@ const shape = (raw: unknown) => {
 };
 
 const bridge = {
+  /** Browser only: the engine loads after the page, so the UI can ask how far it is */
+  engine: {
+    getState: () => engine.state,
+    onState: (cb: () => void) => subscribe(engine.stateListeners)(cb),
+  },
   simulation: {
     runSimulation: async (model: object, options: object) => {
       const result = shape(await engine.call('run_simulation', { model, options }));

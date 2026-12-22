@@ -11,156 +11,22 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { useModelStore } from '../../stores/modelStore';
-import { useLiveSimulationStore, REPLAY_SPEEDS } from '../../stores/liveSimulationStore';
+import { useLiveSimulationStore } from '../../stores/liveSimulationStore';
 import { useAppStore } from '../../stores/appStore';
 import { LiveStationNode } from '../factory-builder/nodes/LiveStationNode';
 import { LiveBufferNode } from '../factory-builder/nodes/LiveBufferNode';
 import { LiveGenericNode } from '../factory-builder/nodes/LiveGenericNode';
 import { LiveAnimationOverlay } from './LiveAnimationOverlay';
-import { formatDuration, useSimulationStore } from '../../stores/simulationStore';
+import { useSimulationStore } from '../../stores/simulationStore';
 import { registerElement } from '../../services/elementRegistry';
 
 import { t } from '../../i18n';
+import { useIsPhone } from '../../hooks/useIsPhone';
+import { LiveFigures, ReplayBar } from './ReplayHud';
 const Factory3DView = lazy(() =>
   import('../factory-builder/3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
 );
 
-
-function InlineReplayControls() {
-  const isReplaying = useLiveSimulationStore((s) => s.isReplaying);
-  const replayPaused = useLiveSimulationStore((s) => s.replayPaused);
-  const replaySpeed = useLiveSimulationStore((s) => s.replaySpeed);
-  const replayTime = useLiveSimulationStore((s) => s.replayTime);
-  const replayDuration = useLiveSimulationStore((s) => s.replayDuration);
-  const stationLastStateChange = useLiveSimulationStore((s) => s.stationLastStateChange);
-
-  if (!isReplaying) return null;
-
-  const progressPct = replayDuration > 0 ? (replayTime / replayDuration) * 100 : 0;
-
-  const formatTime = (seconds: number) => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
-    return `${m}m ${String(s).padStart(2, '0')}s`;
-  };
-
-  const remaining = replayDuration > 0 && replaySpeed > 0
-    ? (replayDuration - replayTime) / replaySpeed : 0;
-
-  return (
-    <div className="absolute top-7 left-1/2 -translate-x-1/2 z-20 bg-slate-800/95 backdrop-blur-sm rounded-lg border border-slate-600 shadow-xl px-3 py-1.5" style={{ minWidth: 480 }}>
-      {/* Top row: transport + speed + time */}
-      <div className="flex items-center space-x-2">
-        {/* Play/Pause */}
-        <button
-          onClick={() => useLiveSimulationStore.getState().setReplayPaused(!replayPaused)}
-          className="w-7 h-7 flex items-center justify-center rounded-md bg-indigo-500 text-white hover:bg-indigo-400 transition-colors"
-          title={replayPaused ? 'Play' : 'Pause'}
-          aria-label={replayPaused ? 'Play' : 'Pause'}
-        >
-          {replayPaused ? (
-            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
-          ) : (
-            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z" /></svg>
-          )}
-        </button>
-
-        {/* Restart (skip to beginning) */}
-        <button
-          onClick={() => {
-            useLiveSimulationStore.getState().setReplayProgress(0);
-            useLiveSimulationStore.setState({
-              replayTime: 0,
-              replayProgress: 0,
-              replayPaused: true,
-              currentTime: 0,
-              recentEvents: [],
-              stationStates: {},
-              bufferLevels: {},
-              stationProducts: {},
-              stationProcessedCounts: {},
-              sourceGeneratedCounts: {},
-              sinkExitedCounts: {},
-              stationUtilizations: {},
-              stationStateTimes: {},
-              stationLastStateChange: {},
-              edgeFlowCounts: {},
-            });
-          }}
-          className="w-6 h-6 flex items-center justify-center rounded bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors"
-          title={t('Restart from beginning')}
-          aria-label={t('Restart from beginning')}
-        >
-          <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h2v12H6V6zm3.5 6l8.5 6V6l-8.5 6z" /></svg>
-        </button>
-
-        {/* Stop (exit replay) */}
-        <button
-          onClick={() => useLiveSimulationStore.getState().stopReplay()}
-          className="w-6 h-6 flex items-center justify-center rounded bg-slate-700 text-red-400 hover:bg-red-900/50 hover:text-red-300 transition-colors"
-          title={t('Stop & exit replay')}
-          aria-label={t('Stop & exit replay')}
-        >
-          <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h12v12H6V6z" /></svg>
-        </button>
-
-        {/* Divider */}
-        <div className="w-px h-5 bg-slate-600" />
-
-        {/* Speed selector */}
-        <div className="flex items-center space-x-1.5">
-          <input
-            type="range"
-            min={0}
-            max={REPLAY_SPEEDS.length - 1}
-            value={REPLAY_SPEEDS.indexOf(replaySpeed) !== -1 ? REPLAY_SPEEDS.indexOf(replaySpeed) : 0}
-            onChange={(e) => useLiveSimulationStore.getState().setReplaySpeed(REPLAY_SPEEDS[parseInt(e.target.value)])}
-            className="w-24 h-1 appearance-none bg-slate-700 rounded-full cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-500 [&::-webkit-slider-thumb]:hover:bg-indigo-400 [&::-webkit-slider-thumb]:transition-colors"
-            title={`Replay speed: ${replaySpeed}x`}
-          />
-          <span className="text-[10px] font-mono font-bold text-indigo-400 w-8 text-right">{replaySpeed}x</span>
-        </div>
-
-        {/* Divider */}
-        <div className="w-px h-5 bg-slate-600" />
-
-        {/* Time display */}
-        <span className="text-[11px] font-mono text-slate-300 whitespace-nowrap">
-          {formatTime(replayTime)} / {formatTime(replayDuration)}
-        </span>
-        {remaining > 1 && !replayPaused && (
-          <span className="text-[10px] text-slate-500 whitespace-nowrap">
-            (~{formatTime(Math.floor(remaining))} to run end)
-          </span>
-        )}
-      </div>
-      {/* Bottom row: scrubber bar */}
-      <div className="mt-1.5 w-full h-1.5 bg-slate-700 rounded-full overflow-visible cursor-pointer relative">
-        {/* Event markers for notable state changes */}
-        {Object.entries(stationLastStateChange).map(([name, info]) => {
-          if (!['failed', 'starved', 'blocked'].includes(info.state)) return null;
-          if (replayDuration <= 0) return null;
-          const pct = (info.time / replayDuration) * 100;
-          const color = info.state === 'failed' ? '#F31260' : info.state === 'blocked' ? '#f97316' : '#eab308';
-          return (
-            <div
-              key={`${name}-${info.state}`}
-              className="absolute"
-              style={{ left: `${pct}%`, top: -4, width: 5, height: 5, borderRadius: '50%', backgroundColor: color, transform: 'translateX(-50%)' }}
-              title={`${name}: ${info.state} at ${formatTime(info.time)}`}
-            />
-          );
-        })}
-        <div
-          className="h-full bg-indigo-500 transition-all duration-100 rounded-full"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
-    </div>
-  );
-}
 
 const liveNodeTypes: NodeTypes = {
   station: LiveStationNode,
@@ -196,9 +62,6 @@ const STATE_LEGEND: { label: string; key: string; color: string }[] = [
 ];
 
 // Strip distribution type: "CNC Mill (Weibull)" → "CNC Mill"
-function shortName(name: string): string {
-  return name.replace(/\s*\([^)]*\)\s*$/, '').trim();
-}
 
 // Solid zone colors for nav buttons
 const ZONE_BTN_COLORS = [
@@ -212,7 +75,7 @@ interface LiveSimulationViewProps {
   height?: string | number;
 }
 
-function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height: heightOverride }: LiveSimulationViewProps) {
+function LiveSimulationViewInner({ progress, height: heightOverride }: LiveSimulationViewProps) {
   const { model } = useModelStore();
   // Station panels mean nothing for a pure warehouse / distribution centre
   const hasStations = model.stations.length > 0;
@@ -520,12 +383,6 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
     });
   }, [model.connections, activeEdgeNodes, nameToIdMap, stationStates, bufferIdCapMap, edgeFlowCounts, maxFlowCount, nodeFlowMap]);
 
-  const totalBufferItems = useMemo(() => {
-    let total = 0;
-    for (const v of Object.values(bufferLevels)) total += v.level;
-    return total;
-  }, [bufferLevels]);
-
   // Register container element for frame capture
   const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -570,32 +427,7 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
     return map;
   }, [model]);
 
-  // OEE — approximate using station utilization as availability proxy
-  // This averages station busy% which is closer to Availability than full A×P×Q,
-  // so label it accordingly. Full OEE comes from the KPI result after sim completes.
-  const approxUtilization = useMemo(() => {
-    const vals = Object.values(stationUtilizations);
-    if (vals.length === 0) return 0;
-    return vals.reduce((a, b) => a + b, 0) / vals.length;
-  }, [stationUtilizations]);
 
-  // Simulation clock — maps simulated seconds to a real date/time
-  const simStartDate = useSimulationStore((s) => s.defaultOptions.simulationStartDate);
-  const simDateTime = useMemo(() => {
-    // Default: today at 06:00 AM (typical factory shift start)
-    const base = simStartDate
-      ? new Date(simStartDate)
-      : (() => { const d = new Date(); d.setHours(6, 0, 0, 0); return d; })();
-    const current = new Date(base.getTime() + currentTime * 1000);
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const day = dayNames[current.getDay()];
-    const month = monthNames[current.getMonth()];
-    const date = current.getDate();
-    const hours = String(current.getHours()).padStart(2, '0');
-    const mins = String(current.getMinutes()).padStart(2, '0');
-    return `${day} ${month} ${date}, ${hours}:${mins}`;
-  }, [currentTime, simStartDate]);
 
   // Throughput rate — excludes warmup period for stable reading
   // During warmup, pipelines are filling so exits are artificially inflated
@@ -660,28 +492,37 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [zoneNavExpanded, setZoneNavExpanded] = useState(false);
 
-  // Collapsible KPI panel state
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
   // Collapsible left panel state (state filters + products)
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(true); // collapsed by default so the 3D line stays in view
 
-  // P6 — Hour tick marks for progress bar
-  const hourTicks = useMemo(() => {
-    if (simDuration <= 0) return [];
-    const count = Math.floor(simDuration / 3600) + 1;
-    return Array.from({ length: count }, (_, i) => ({
-      hour: i,
-      pct: (i * 3600 / simDuration) * 100,
-    })).filter(t => t.pct <= 100);
-  }, [simDuration]);
 
   // P0 — Fullscreen toggle handler
   const toggleFullscreen = useCallback(() => {
     setFullscreen(!isFullscreen);
   }, [isFullscreen, setFullscreen]);
 
+  const isPhone = useIsPhone();
+
+  const lineWip = Math.max(
+    activeProducts,
+    Object.values(bufferLevels).reduce((sum, b) => sum + b.level, 0) +
+      Object.values(stationStates).filter((st) => st === 'processing').length,
+  );
+  const flyToBusiest = useCallback(() => {
+    if (!topBnId) return;
+    reactFlow.fitView({ nodes: [{ id: topBnId }] as any, padding: 0.5, minZoom: 0.5, maxZoom: 2, duration: 500 });
+    useLiveSimulationStore.getState().triggerFlyToBottleneck3D();
+  }, [topBnId, reactFlow]);
+
   // 3D view mode toggle — default to 3D during replay
   const [viewMode, setViewMode] = useState<'2d' | '3d'>(isReplaying ? '3d' : '2d');
+
+  // The 2D view is mounted while hidden, so it can only be fitted once shown
+  useEffect(() => {
+    if (viewMode !== '2d') return;
+    const id = setTimeout(() => reactFlow.fitView({ padding: 0.15, minZoom: 0.2, maxZoom: 1.5 }), 60);
+    return () => clearTimeout(id);
+  }, [viewMode, reactFlow]);
 
   // Auto-switch to 3D when replay starts and unpause
   useEffect(() => {
@@ -698,11 +539,23 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
   return (
     <div
       ref={containerRef}
-      className="sim-hud-light relative border overflow-hidden"
+      className={`sim-hud-light relative border overflow-hidden${isPhone ? ' is-phone' : ''}`}
       style={{ height: heightOverride ?? (isFullscreen ? '100vh' : 560) }}
     >
-      {/* Inline replay controls overlay */}
-      <InlineReplayControls />
+      {hasStations && (
+        <LiveFigures
+          done={totalSinkExited}
+          perHour={throughputRate}
+          inLine={lineWip}
+          failed={stateCounts.failed ?? 0}
+          busiest={currentTime > 0 ? topBnEntry : null}
+          onFlyTo={flyToBusiest}
+        />
+      )}
+      {isReplaying && (
+        <ReplayBar compact={isPhone} viewMode={viewMode} onToggleView={() => setViewMode(viewMode === '3d' ? '2d' : '3d')}
+          isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen} />
+      )}
 
       {/* During batch simulation: max-speed indicator overlay */}
       {!isReplaying && progress < 1 && progress > 0 && (
@@ -763,7 +616,7 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
               if (state === 'off_shift') return '#a855f7';
               return '#9ca3af';
             }}
-            style={{ height: 150, width: 220 }}
+            style={{ height: 110, width: 170, bottom: 58 }}
             maskColor="rgba(0,0,0,0.6)"
             pannable
             zoomable={false}
@@ -771,81 +624,16 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
         </ReactFlow>
       </div>
 
-      {/* P6 — Progress timeline with hour markers */}
-      <div className="absolute top-0 left-0 right-0 h-5 bg-slate-800 border-b border-slate-700/60 shadow-md z-30">
-        {/* Warm-up zone overlay */}
-        {warmupPeriod > 0 && simDuration > 0 && (
-          <div
-            className="absolute top-0 left-0 h-full z-[1]"
-            style={{
-              width: `${(warmupPeriod / simDuration) * 100}%`,
-              background: 'repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(251,191,36,0.15) 3px, rgba(251,191,36,0.15) 6px)',
-              borderRight: '1px solid rgba(251,191,36,0.4)',
-            }}
-          >
-            {currentTime < warmupPeriod && (
-              <span className="absolute top-0 left-1 text-[7px] font-bold text-amber-400/80 uppercase tracking-wider leading-5">
-                warm-up
-              </span>
-            )}
-          </div>
-        )}
-        {/* Fill */}
-        <div
-          className="h-full transition-all duration-300"
-          style={{
-            width: `${progress * 100}%`,
-            background: 'linear-gradient(90deg, #2563EB, #17C964)',
-            boxShadow: '0 0 8px rgba(59,130,246,0.5)',
-          }}
-        />
-        {/* Hour tick marks */}
-        {hourTicks.map((tick) => (
-          <div
-            key={tick.hour}
-            className="absolute top-0 h-full flex flex-col items-center"
-            style={{ left: `${tick.pct}%` }}
-          >
-            <div className="w-px h-full bg-slate-600/60" />
-            <span
-              className="absolute bottom-0 text-[8px] text-slate-500 font-mono leading-none"
-              style={{ transform: 'translateX(-50%)' }}
-            >
-              {tick.hour}h
-            </span>
-          </div>
-        ))}
-        {/* Playhead dot + time label */}
-        <div
-          className="absolute top-1/2 flex flex-col items-center"
-          style={{
-            left: `${progress * 100}%`,
-            transform: 'translate(-50%, -50%)',
-            transition: 'left 0.3s',
-          }}
-        >
-          <div className="w-2.5 h-2.5 rounded-full bg-white shadow-md border border-slate-400" />
-          {currentTime > 0 && (
-            <span
-              className="absolute top-4 text-[10px] font-mono font-bold text-white bg-slate-700/90 rounded px-1.5 py-0.5 whitespace-nowrap"
-              style={{ transform: 'translateX(0)' }}
-            >
-              {formatHMS(currentTime)} / {formatHMS(simDuration)} ({Math.round(progress * 100)}%)
-            </span>
-          )}
-        </div>
-      </div>
-
       {/* Collapsible left panel — Station States + Products */}
       <div
         className="absolute z-20 bg-slate-900/95 backdrop-blur-md rounded-xl border border-slate-600/50 shadow-2xl"
         style={{
-          top: isReplaying ? 56 : 28,
+          top: 52,
           left: 8,
           width: leftPanelCollapsed ? 28 : 180,
           transition: 'width 0.25s ease, padding 0.25s ease',
           overflow: 'hidden',
-          display: hasStations ? undefined : 'none',
+          display: hasStations && viewMode === '2d' && !isPhone ? undefined : 'none',
         }}
       >
         {/* Collapse/expand toggle on right edge */}
@@ -923,238 +711,9 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
         )}
       </div>
 
-      {/* GAP #6 — Floating KPI Panel (top-right, aligned with tab bar) — always rendered */}
-      <div
-        className="absolute z-20 bg-slate-900 rounded-xl border border-slate-600 shadow-2xl"
-        style={{
-          top: 28,
-          right: 12,
-          width: panelCollapsed ? 24 : 170,
-          padding: panelCollapsed ? '8px 4px' : '8px 10px',
-          transition: 'width 0.2s ease, padding 0.2s ease',
-          overflow: 'hidden',
-          display: hasStations ? undefined : 'none',
-        }}
-      >
-        {/* Collapse/expand toggle */}
-        <button
-          onClick={() => setPanelCollapsed(!panelCollapsed)}
-          className="absolute top-1/2 -translate-y-1/2 w-5 h-8 flex items-center justify-center rounded-r bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-white transition-colors z-30 border border-l-0 border-slate-500"
-          style={{ left: -1 }}
-          title={panelCollapsed ? 'Expand panel' : 'Collapse panel'}
-          aria-label={panelCollapsed ? 'Expand panel' : 'Collapse panel'}
-        >
-          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-            {panelCollapsed ? <path d="M9 5l7 7-7 7" /> : <path d="M15 19l-7-7 7-7" />}
-          </svg>
-        </button>
-        {panelCollapsed ? (
-          <div className="w-full h-full" />
-        ) : (
-        <>
-          {/* Avg Utilization circular gauge */}
-          <div className="flex items-center space-x-2 mb-2">
-            <div style={{ width: 44, height: 44, position: 'relative', flexShrink: 0 }}>
-              <svg width={44} height={44} viewBox="0 0 44 44">
-                <circle cx={22} cy={22} r={18} fill="none" stroke="#334155" strokeWidth={3} />
-                <circle cx={22} cy={22} r={18} fill="none"
-                  stroke={approxUtilization > 0.7 ? '#17C964' : approxUtilization > 0.5 ? '#eab308' : '#F31260'}
-                  strokeWidth={3}
-                  strokeDasharray={`${approxUtilization * 113.1} 113.1`}
-                  strokeLinecap="round"
-                  transform="rotate(-90 22 22)"
-                  style={{ transition: 'stroke-dasharray 0.5s' }}
-                />
-                <text x={22} y={24} textAnchor="middle" fill="#fff" fontSize={11} fontWeight="bold" fontFamily="monospace">
-                  {currentTime > 0 ? `${(approxUtilization * 100).toFixed(0)}%` : '0%'}
-                </text>
-              </svg>
-            </div>
-            <div>
-              <div className="text-[9px] text-slate-400 font-bold uppercase">{t('Util')}</div>
-              <div className="text-sm font-black text-white font-mono">{currentTime > 0 ? `${(approxUtilization * 100).toFixed(1)}%` : '0.0%'}</div>
-            </div>
-          </div>
-
-          {/* Throughput rate — always shown */}
-          <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-700/50">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">{t('Throughput')}</span>
-            <span className="text-[16px] font-black text-emerald-400 font-mono">{throughputRate > 0 ? throughputRate.toFixed(0) : '—'}<span className="text-[10px] text-emerald-500">/hr</span></span>
-          </div>
-
-          {/* Top utilized station — always shown */}
-          <div className="mb-2 pb-1.5 border-b border-slate-700/50">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-slate-400 font-bold uppercase">{t('Highest')}</span>
-              {topBnEntry ? (
-                <span className={`text-[10px] font-mono font-bold ${topBnEntry[1] >= 0.70 ? 'text-red-300' : 'text-amber-300/70'}`}>{(topBnEntry[1] * 100).toFixed(0)}%</span>
-              ) : (
-                <span className="text-[10px] text-slate-500 font-mono">—</span>
-              )}
-            </div>
-            {topBnEntry ? (
-              <div className="flex items-center space-x-1.5 mt-0.5">
-                <span className={`w-2 h-2 rounded-full flex-shrink-0 ${topBnId && bottleneckStationIds.has(topBnId) ? 'bg-red-500 animate-pulse' : 'bg-amber-500'}`} />
-                <span className={`text-[12px] font-bold truncate max-w-[120px] ${topBnId && bottleneckStationIds.has(topBnId) ? 'text-red-400' : 'text-amber-400'}`}>{shortName(topBnEntry[0])}</span>
-              </div>
-            ) : (
-              <div className="text-[10px] text-slate-500 italic mt-0.5">detecting...</div>
-            )}
-          </div>
-
-          {/* WIP count — use max of activeProducts and sum of buffer levels + processing stations */}
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[9px] text-slate-400 font-bold uppercase">{t('WIP')}</span>
-            <span className="text-[12px] font-black text-amber-400 font-mono">
-              {(() => {
-                const bufferWip = Object.values(bufferLevels).reduce((sum, bl) => sum + bl.level, 0);
-                const processingCount = Object.values(stationStates).filter(s => s === 'processing').length;
-                const computed = Math.max(activeProducts, bufferWip + processingCount);
-                return computed > 0 ? computed : (currentTime > 0 ? '0' : '--');
-              })()}
-            </span>
-          </div>
-
-          {/* Time remaining — always rendered */}
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[9px] text-slate-400 font-bold uppercase">{t('Remaining')}</span>
-            <span className="text-[10px] text-slate-300 font-mono">
-              {simDuration > 0 && currentTime > 0 ? (() => {
-                const rem = Math.max(0, simDuration - currentTime);
-                if (rem <= 0) return 'Complete';
-                const h = Math.floor(rem / 3600);
-                const m = Math.floor((rem % 3600) / 60);
-                return h > 0 ? `${h}h ${m}m` : `${m}m`;
-              })() : '--'}
-            </span>
-          </div>
-
-          {/* Fly-to-bottleneck button — always visible, shows warning when no clear bottleneck */}
-          <button
-            className={`w-full text-[9px] font-bold rounded py-1 mb-1.5 transition-colors uppercase tracking-wider ${
-              topBnId
-                ? 'text-white bg-red-900/60 hover:bg-red-900/80 ring-1 ring-red-500/50 shadow-[0_0_8px_rgba(239,68,68,0.3)] animate-pulse'
-                : 'text-amber-500/80 bg-slate-800/50 cursor-not-allowed'
-            }`}
-            onClick={() => {
-              if (!topBnId) return;
-              reactFlow.fitView({ nodes: [{ id: topBnId }] as any, padding: 0.5, minZoom: 0.5, maxZoom: 2, duration: 500 });
-              useLiveSimulationStore.getState().triggerFlyToBottleneck3D();
-            }}
-            disabled={!topBnId}
-            title={topBnId ? 'Zoom to bottleneck station (B)' : 'No clear bottleneck — all stations have similar utilization'}
-          >
-            {topBnId ? 'Fly to Bottleneck' : 'No Clear Bottleneck'}
-          </button>
-          {!topBnId && (
-            <div className="text-[8px] text-amber-400/70 leading-tight mb-1 px-0.5">
-              All stations have similar utilization — no dominant bottleneck detected
-            </div>
-          )}
-
-          {/* Active failures — always visible */}
-          <div className="mb-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[9px] text-slate-400 font-bold uppercase">{t('Failures')}</span>
-              {(stateCounts.failed ?? 0) > 0 ? (
-                <span className="text-[10px] font-bold text-red-400 animate-pulse">
-                  {stateCounts.failed} station{(stateCounts.failed ?? 0) > 1 ? 's' : ''}
-                </span>
-              ) : (
-                <span className="text-[10px] font-bold text-green-400">
-                  0 stations
-                </span>
-              )}
-            </div>
-            {(stateCounts.failed ?? 0) > 0 ? (
-              <div className="mt-0.5">
-                {Object.entries(stationStates)
-                  .filter(([, s]) => s === 'failed')
-                  .slice(0, 3)
-                  .map(([name]) => (
-                    <div key={name} className="text-[9px] text-red-300 truncate max-w-[150px]">
-                      {shortName(name)}
-                    </div>
-                  ))}
-              </div>
-            ) : (
-              <div className="mt-0.5">
-                <div className="text-[9px] text-green-400 flex items-center">
-                  <svg className="w-2.5 h-2.5 mr-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
-                  All operational
-                </div>
-              </div>
-            )}
-          </div>
-        </>
-        )}
-        </div>
-
-      {/* P0 + P9 — Fullscreen toggle + Pop-out buttons */}
-      {/* View mode + layout controls */}
-      <div
-        className="absolute z-20 flex items-center space-x-1"
-        style={{
-          bottom: 52,
-          right: 12,
-        }}
-      >
-        {/* 2D/3D view mode toggle */}
-        <button
-          onClick={() => {
-            const newMode = viewMode === '2d' ? '3d' : '2d';
-            setViewMode(newMode);
-            if (newMode === '3d') {
-              const ls = useLiveSimulationStore.getState();
-              if (ls.isReplaying && ls.replayProgress >= 1) {
-                ls.setReplayProgress(0);
-                useLiveSimulationStore.setState({
-                  replayTime: 0, replayProgress: 0, replayPaused: false,
-                  currentTime: 0, recentEvents: [], stationStates: {},
-                  bufferLevels: {}, stationProducts: {}, stationProcessedCounts: {},
-                  sourceGeneratedCounts: {}, sinkExitedCounts: {},
-                  stationUtilizations: {}, stationStateTimes: {},
-                  stationLastStateChange: {}, edgeFlowCounts: {},
-                });
-              } else if (ls.isReplaying && ls.replayPaused) {
-                ls.setReplayPaused(false);
-              }
-            }
-          }}
-          className={`backdrop-blur-sm rounded-lg border shadow-lg px-2 py-1.5 transition-colors text-[11px] font-bold tracking-wider ${
-            viewMode === '3d'
-              ? 'bg-blue-600/90 border-blue-400 text-white'
-              : 'bg-slate-800/90 border-slate-600 text-slate-300 hover:bg-slate-700'
-          }`}
-          title={viewMode === '2d' ? 'Switch to 3D view' : 'Switch to 2D view'}
-        >
-          {viewMode === '2d' ? '3D' : '2D'}
-        </button>
-        {/* Fullscreen / 3D Focus toggle */}
-        <button
-          onClick={toggleFullscreen}
-          className={`backdrop-blur-sm rounded-lg border shadow-lg p-1.5 transition-colors ${
-            isFullscreen
-              ? 'bg-indigo-600/90 border-indigo-400 text-white'
-              : 'bg-slate-800/90 border-slate-600 text-slate-300 hover:bg-slate-700'
-          }`}
-          title={isFullscreen ? 'Exit 3D Focus (Esc)' : '3D Focus — fullscreen view'}
-        >
-          {isFullscreen ? (
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-            </svg>
-          ) : (
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
-            </svg>
-          )}
-        </button>
-      </div>
-
       {/* P4 — Zone-level zoom presets (bottom-left, collapsible) */}
-      {zoneNodeIds.size > 0 && (
-        <div className="absolute bottom-14 left-3 flex flex-col space-y-1 z-10">
+      {viewMode === '2d' && !isPhone && zoneNodeIds.size > 0 && (
+        <div className="absolute bottom-20 left-3 flex flex-col space-y-1 z-10">
           {/* Toggle button — always visible */}
           <button
             onClick={() => setZoneNavExpanded(!zoneNavExpanded)}
@@ -1220,160 +779,10 @@ function LiveSimulationViewInner({ progress, elapsedSeconds, simDuration, height
           )}
         </div>
       )}
-
-      {/* Issue 6 — Buffer health strip */}
-      {Object.keys(bufferLevels).length > 0 && (() => {
-        const criticalCount = model.buffers.filter(b => {
-          const live = bufferLevels[b.name];
-          return live && live.capacity > 0 && live.level >= live.capacity * 0.95;
-        }).length;
-        return (
-        <div
-          className="absolute left-0 right-0 bg-slate-800/90 backdrop-blur-sm border-t border-slate-700/40 flex items-center px-2 z-10"
-          style={{ bottom: 44, height: 20 }}
-          title={t('Buffer fill levels — Green: <50%, Yellow: 50-80%, Orange: 80-95%, Red: >95%')}
-        >
-          <span className="text-[8px] text-slate-500 font-bold uppercase mr-1 flex-shrink-0">{t('Buffers')}</span>
-          {criticalCount > 0 && (
-            <span className="text-[8px] font-bold text-red-400 bg-red-900/50 rounded px-1 mr-1.5 flex-shrink-0">{criticalCount}</span>
-          )}
-          <div className="flex items-center gap-px flex-1 overflow-hidden">
-            {model.buffers.map((b) => {
-              const live = bufferLevels[b.name];
-              if (!live) return null;
-              const pct = live.capacity > 0 ? (live.level / live.capacity) * 100 : 0;
-              const barColor = pct >= 95 ? '#F31260' : pct >= 80 ? '#f97316' : pct >= 50 ? '#eab308' : pct > 0 ? '#17C964' : '#475569';
-              const bufId = b.id;
-              return (
-                <button
-                  key={b.id}
-                  className="flex-1 min-w-[6px] max-w-[12px] h-3 rounded-sm transition-colors duration-300 hover:opacity-80"
-                  style={{ backgroundColor: barColor }}
-                  title={`${b.name}: ${live.level}/${live.capacity}`}
-                  onClick={() => reactFlow.fitView({ nodes: [{ id: bufId }] as any, padding: 0.5, minZoom: 0.5, maxZoom: 2, duration: 500 })}
-                />
-              );
-            })}
-          </div>
-        </div>
-        );
-      })()}
-
-      {/* Unified status bar at bottom */}
-      <div className="absolute bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-sm text-white border-t border-slate-700/50">
-        <div className="px-3 py-1.5 flex items-center justify-between">
-          {/* Left: mode indicator + sim clock */}
-          <div className="flex items-center space-x-3">
-            <span className="flex items-center space-x-1.5">
-              <span className={`w-2 h-2 rounded-full ${isReplaying ? 'bg-indigo-400' : 'bg-green-400'} animate-pulse`} />
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                {isReplaying ? 'Replay' : 'Live'}
-              </span>
-            </span>
-            {/* Simulation date/time clock */}
-            {currentTime > 0 && (
-              <span className="text-[11px] text-blue-300 font-mono font-medium" title={t('Simulated date & time')}>
-                {simDateTime}
-              </span>
-            )}
-            {!isReplaying && (
-              <span className="text-[10px] text-slate-500 font-mono">
-                {formatDuration(elapsedSeconds)}
-              </span>
-            )}
-          </div>
-
-          {/* Right: metrics + OEE gauge */}
-          <div className="flex items-center space-x-3 text-sm">
-            <Metric label={t('WIP')} value={activeProducts} warn={activeProducts > 50} />
-            <Metric label={t('Buffers')} value={totalBufferItems} />
-            <Metric label={t('Done')} value={totalSinkExited} accent />
-            {throughputRate > 0 && (
-              <span className="text-[10px] text-slate-400 font-mono">{throughputRate.toFixed(0)}/hr</span>
-            )}
-            {approxUtilization > 0 && <MiniGauge value={approxUtilization} />}
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
 
-
-// P10 — Enlarged metric counters with colored icon badges
-function Metric({ label, value, accent, warn }: { label: string; value: number; accent?: boolean; warn?: boolean }) {
-  const iconColor = accent ? '#34d399' : warn ? '#fbbf24' : '#94a3b8';
-  const icons: Record<string, string> = {
-    WIP: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7',
-    Buffers: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
-    Done: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
-  };
-  return (
-    <div className="flex items-center space-x-1.5">
-      <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke={iconColor} viewBox="0 0 24 24" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d={icons[label] || icons.WIP} />
-      </svg>
-      <div className="flex flex-col leading-none">
-        <span className="text-[9px] text-slate-500 uppercase tracking-wider font-semibold">{label}</span>
-        <span className={`font-extrabold font-mono tabular-nums ${
-          accent ? 'text-[24px] text-emerald-400' :
-          warn ? 'text-[22px] text-amber-400' :
-          'text-[22px] text-white'
-        }`}>
-          {value.toLocaleString()}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// P5 — Mini semicircular utilization gauge
-function MiniGauge({ value }: { value: number }) {
-  const pct = Math.min(1, Math.max(0, value));
-  const color = pct > 0.7 ? '#17C964' : pct > 0.5 ? '#eab308' : '#F31260';
-  // SVG semicircle arc (bottom half hidden)
-  const r = 14;
-  const cx = 20;
-  const cy = 20;
-  const circumference = Math.PI * r; // half circle
-  const filled = pct * circumference;
-
-  return (
-    <div className="relative" style={{ width: 40, height: 24 }} title={`Avg Utilization: ${(pct * 100).toFixed(0)}%`}>
-      <svg width={40} height={24} viewBox="0 0 40 24" className="overflow-visible">
-        {/* Background arc */}
-        <path
-          d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
-          fill="none"
-          stroke="#334155"
-          strokeWidth={3}
-          strokeLinecap="round"
-        />
-        {/* Filled arc */}
-        <path
-          d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
-          fill="none"
-          stroke={color}
-          strokeWidth={3}
-          strokeLinecap="round"
-          strokeDasharray={`${filled} ${circumference}`}
-          style={{ transition: 'stroke-dasharray 0.5s ease' }}
-        />
-        {/* Value text */}
-        <text x={cx} y={cy - 2} textAnchor="middle" fill={color} fontSize={9} fontWeight="bold" fontFamily="monospace">
-          {(pct * 100).toFixed(0)}%
-        </text>
-      </svg>
-    </div>
-  );
-}
-
-function formatHMS(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 export function LiveSimulationView(props: LiveSimulationViewProps) {
   return (

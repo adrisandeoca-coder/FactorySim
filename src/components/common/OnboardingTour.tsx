@@ -1,3 +1,4 @@
+import { isPhoneNow } from '../../hooks/useIsPhone';
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { X, ChevronRight, ChevronLeft } from 'lucide-react';
@@ -57,7 +58,8 @@ export function OnboardingTour() {
   // Show tour on first visit
   useEffect(() => {
     const completed = localStorage.getItem(TOUR_STORAGE_KEY);
-    if (!completed && location.pathname === '/dashboard') {
+    // The tour points at the desktop ribbon, which phones don't show
+    if (!completed && location.pathname === '/dashboard' && !isPhoneNow()) {
       const timer = setTimeout(() => setIsActive(true), 1500);
       return () => clearTimeout(timer);
     }

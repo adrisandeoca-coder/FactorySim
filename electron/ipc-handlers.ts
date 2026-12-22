@@ -54,7 +54,7 @@ export function registerIpcHandlers(
       pythonBridge.on('simulation_event', eventHandler);
 
       // Run simulation
-      const rawResult = await pythonBridge.runSimulation(model, options);
+      const rawResult = await pythonBridge.runSimulation(model, options, runId);
 
       // Clean up handlers
       pythonBridge.off('progress', progressHandler);

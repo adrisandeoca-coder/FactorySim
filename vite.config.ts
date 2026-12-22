@@ -5,9 +5,13 @@ import path from 'path';
 export default defineConfig({
   plugins: [react()],
   base: './',
+  assetsInclude: ['**/*.glb'],
   build: {
     outDir: 'dist/renderer',
     emptyOutDir: true,
+    // Machine models travel inside their own JS chunk: the desktop app runs from
+    // file://, where a separate .glb could not be fetched
+    assetsInlineLimit: (file: string) => (file.endsWith('.glb') ? true : undefined),
   },
   resolve: {
     alias: {

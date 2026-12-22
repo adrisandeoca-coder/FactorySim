@@ -38,7 +38,7 @@ const TOOL_PAGES = [
 ];
 
 /* Inline brand mark — no external image needed */
-function BrandMark({ size = 18 }: { size?: number }) {
+export function BrandMark({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden>
       <rect width="28" height="28" rx="5" fill="#2563EB" />

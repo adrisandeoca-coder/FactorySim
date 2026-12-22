@@ -175,6 +175,8 @@ export const es: Record<string, string> = {
   "Energy Modeling": "Modelado de energía",
   "Energy usage (kWh), cost, and CO2 by station": "Consumo de energía (kWh), coste y CO2 por estación",
   "Engine not connected": "Motor no conectado",
+  "Engine starting…": "Iniciando el motor…",
+  "Loading…": "Cargando…",
   "Engine ready (SimPy)": "Motor listo (SimPy)",
   "Engine:": "Motor:",
   "Engineer": "Ingeniero",

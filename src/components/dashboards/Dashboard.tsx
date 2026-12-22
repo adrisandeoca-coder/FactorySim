@@ -16,7 +16,6 @@ import { QualityScrapChart } from './QualityScrapChart';
 import { WipTrendChart } from './WipTrendChart';
 import { WidgetConfigurator } from './WidgetConfigurator';
 import { GanttScheduleView } from './GanttScheduleView';
-import { SankeyChart } from './SankeyChart';
 import { CycleTimePareto } from './CycleTimePareto';
 import { ThroughputWaterfall } from './ThroughputWaterfall';
 import { BufferSparklines } from './BufferSparklines';
@@ -26,7 +25,6 @@ import { MaintenanceChart } from './MaintenanceChart';
 import { ValueStreamMap } from './ValueStreamMap';
 import { exportTimelapse } from '../../services/timelapseExporter';
 import { downloadPDFReport } from '../../services/pdfReportExporter';
-import { downloadPPTXReport } from '../../services/pptxReportExporter';
 import { useSimulationStore, formatPercentage, formatDuration } from '../../stores/simulationStore';
 import { ResultsSummary } from './ResultsSummary';
 import { WarehouseResults } from './WarehouseResults';
@@ -43,13 +41,16 @@ import { registerElement, getElement, getCachedImage, setCachedImage, clearCache
 import { saveRunArtifacts } from '../../services/artifactService';
 import { saveModelVersion } from '../common/ModelVersionHistory';
 import { downloadReport } from '../../services/reportExporter';
-import { captureAllTabScreenshots } from '../../services/tabScreenshotCapture';
+import { captureAllTabScreenshots, savesRunFolders } from '../../services/tabScreenshotCapture';
 import { buildStateTimeline, getTimelineDuration } from '../../services/replayTimelineBuilder';
 import { getCachedResult, cacheResult } from '../../services/resultCache';
 import { createLogger } from '../../services/logger';
 
 const log = createLogger('Dashboard');
 import { ReplayPlayer } from './ReplayPlayer';
+import { useIsPhone } from '../../hooks/useIsPhone';
+// Plotly is about 4 MB, so the flow chart loads after the results are on screen
+const SankeyChart = lazy(() => import('./SankeyChart').then(m => ({ default: m.SankeyChart })));
 const Factory3DView = lazy(() =>
   import('../factory-builder/3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
 );
@@ -140,6 +141,8 @@ export function Dashboard() {
   const dashboardRef = useRef<HTMLDivElement>(null);
   const [showLogMenu, setShowLogMenu] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('all');
+  // Phones get a stacked layout and a bottom action bar instead of the ribbon
+  const isPhone = useIsPhone();
   const modelScreenshotRef = useRef<{ image?: string; modelId?: string } | undefined>(undefined);
   const isReplaying = useLiveSimulationStore((s) => s.isReplaying);
   const replayProgress = useLiveSimulationStore((s) => s.replayProgress);
@@ -180,7 +183,7 @@ export function Dashboard() {
   const artifactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const earlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!lastResult || !dashboardRef.current) return;
+    if (!lastResult || !dashboardRef.current || !savesRunFolders()) return;
 
     // Deduplicate: skip if this result was already saved (e.g. Dashboard
     // unmounted and remounted with the same lastResult still in the store).
@@ -399,7 +402,10 @@ export function Dashboard() {
         replications: defaultOptions.replications || 1,
         startDayOfWeek: startDayOfWeek,
         startHour: startHour,
-        streamEvents: true,
+        // A week-long run has 200,000+ events; sending each one live floods the
+        // UI. Progress updates drive the live view, and the 3D replay uses the
+        // events that come back with the result.
+        streamEvents: false,
       }) as SimulationResult;
 
       // Extract diagnostic snapshots from result (collected by Python engine
@@ -430,7 +436,7 @@ export function Dashboard() {
         requestAnimationFrame(() => setTimeout(resolve, 80))
       );
 
-      for (const snap of diagSnapshots) {
+      for (const snap of savesRunFolders() ? diagSnapshots : []) {
         useLiveSimulationStore.getState().updateFromDiagnostics(snap.diagnostics, snap.currentTime);
         setSimulationProgress(snap.threshold);
         await waitForRender();
@@ -455,21 +461,8 @@ export function Dashboard() {
 
       // Auto-start the 3D replay after every run: the line plays back in 3D
       // with the final results beside it (Stop replay shows the full results)
-      if (result.events && result.events.length > 0) {
-        // Build buffer capacity map from model
-        const bufCaps: Record<string, number> = {};
-        for (const b of model.buffers || []) {
-          bufCaps[b.name || b.id] = b.capacity ?? 999;
-        }
-        const timeline = buildStateTimeline(result.events, bufCaps);
-        const replayDur = getTimelineDuration(timeline);
-        if (replayDur > 0) {
-          // Small delay to let result render, then start replay
-          setTimeout(() => {
-            useLiveSimulationStore.getState().startReplay(replayDur);
-          }, 500);
-        }
-      }
+      // Small delay to let the result render first
+      setTimeout(() => startReplayOf(result), 500);
 
       // Artifact save is now handled by the lastResult useEffect above,
       // which captures the screenshot and saves atomically at 2000ms.
@@ -486,6 +479,21 @@ export function Dashboard() {
       setSimulating(false);
       stopSimulation();
     }
+  };
+
+  const startReplayOf = (result: SimulationResult | null | undefined) => {
+    // A warehouse replays from its own move log and has no station events
+    if (result?.kpis?.warehouses && !hasStations) {
+      useLiveSimulationStore.getState().startReplay(duration);
+      return;
+    }
+    if (!result?.events?.length) return;
+    const bufCaps: Record<string, number> = {};
+    for (const b of model.buffers || []) {
+      bufCaps[b.name || b.id] = b.capacity ?? 999;
+    }
+    const replayDur = getTimelineDuration(buildStateTimeline(result.events, bufCaps));
+    if (replayDur > 0) useLiveSimulationStore.getState().startReplay(replayDur);
   };
 
   const handleStopSimulation = () => {
@@ -699,7 +707,7 @@ export function Dashboard() {
                       <div className="px-3 pt-2 pb-1 text-label">{t('Report')}</div>
                       {([
                         ['PDF report', 'Executive summary via print dialog', () => downloadPDFReport(lastResult, model)],
-                        ['PowerPoint', 'Slides with KPIs and charts', () => downloadPPTXReport(lastResult, model)],
+                        ['PowerPoint', 'Slides with KPIs and charts', () => import('../../services/pptxReportExporter').then(m => m.downloadPPTXReport(lastResult, model))],
                         ['HTML report', 'Standalone page with charts', () => downloadReport(lastResult, model.name || 'Factory', model)],
                       ] as const).map(([label, hint, fn]) => (
                         <button key={label} onClick={() => { fn(); setShowLogMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-gray-50">
@@ -728,8 +736,55 @@ export function Dashboard() {
         </RibbonGroup>
       </RibbonContent>
 
-      {/* Section Tab Bar */}
-      {kpis && !isSimRunning && hasStations && (
+      {/* Phone: the run controls sit at the bottom, within reach of a thumb */}
+      {isPhone && hasSimulatableElements && (
+        <div
+          className="phone-action-bar"
+          style={{
+            position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40,
+            display: 'flex', alignItems: 'center', gap: 8,
+            padding: '10px 12px calc(10px + env(safe-area-inset-bottom))',
+            background: '#fff', borderTop: '1px solid var(--border)',
+            boxShadow: '0 -4px 16px rgba(15,23,42,.08)',
+          }}
+        >
+          {isSimRunning ? (
+            <>
+              <div style={{ flex: 1, fontSize: 14, color: 'var(--t1)' }}>{t('Simulating…')} {Math.round(simulationProgress * 100)}%</div>
+              <Button variant="secondary" onClick={handleStopSimulation} style={{ minHeight: 44 }}>{t('Stop')}</Button>
+            </>
+          ) : isReplaying ? (
+            <>
+              <div style={{ flex: 1, fontSize: 13, color: 'var(--t2)', lineHeight: 1.3 }}>{t('Playing the run back in 3D')}</div>
+              <Button onClick={() => useLiveSimulationStore.getState().stopReplay()} style={{ minHeight: 44 }}>{t('Show results')}</Button>
+            </>
+          ) : (
+            <>
+              <select
+                aria-label={t('Run length')}
+                value={duration}
+                onChange={(e) => setDuration(Number(e.target.value))}
+                style={{ height: 44, padding: '0 8px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 6, background: '#fff', color: 'var(--t1)' }}
+              >
+                <option value={3600}>{t('1 hour')}</option>
+                <option value={14400}>{t('4 hours')}</option>
+                <option value={28800}>{t('1 shift (8 h)')}</option>
+                <option value={86400}>{t('24 hours')}</option>
+                <option value={604800}>{t('1 week')}</option>
+              </select>
+              {kpis && (lastResult?.events?.length || kpis.warehouses) ? (
+                <Button variant="secondary" onClick={() => startReplayOf(lastResult)} style={{ minHeight: 44 }}>{t('Replay 3D')}</Button>
+              ) : null}
+              <Button onClick={handleRunSimulation} icon={<PlayIcon className="w-4 h-4" />} style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}>
+                {kpis ? t('Run again') : t('Run simulation')}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Section Tab Bar (phones scroll one stacked page instead) */}
+      {kpis && !isSimRunning && hasStations && !isPhone && (
         <div
           className="sticky top-0 z-30 flex items-center overflow-x-auto"
           style={{
@@ -765,41 +820,15 @@ export function Dashboard() {
               {t(tab.label)}
             </button>
           ))}
-        </div>
-      )}
-
-      {/* Layout mode selector — visible during replay */}
-      {(!isSimRunning && isReplaying) && (
-        <div
-          className="flex items-center"
-          style={{
-            height: 38,
-            background: 'var(--surface)',
-            borderBottom: '1px solid var(--border)',
-            margin: '0 -12px',
-            padding: '0 12px',
-            gap: 4,
-          }}
-        >
-          {(['3d-focus', 'balanced', 'dashboard-focus'] as const).map(mode => (
-            <button
-              key={mode}
-              onClick={() => setLayoutMode(mode)}
-              style={{
-                padding: '4px 11px',
-                borderRadius: 2,
-                fontSize: 12,
-                fontWeight: 500,
-                transition: 'all 0.15s',
-                cursor: 'pointer',
-                border: layoutMode === mode ? '1px solid var(--border)' : '1px solid transparent',
-                background: layoutMode === mode ? 'var(--page-bg)' : 'transparent',
-                color: layoutMode === mode ? 'var(--t1)' : 'var(--t3)',
-              }}
-            >
-              {mode === '3d-focus' ? '3D Focus' : mode === 'balanced' ? 'Balanced' : 'Dashboard'}
-            </button>
-          ))}
+          {isReplaying && (
+            <div className="layout-switch" role="group" aria-label={t('Layout')}>
+              {(['3d-focus', 'balanced', 'dashboard-focus'] as const).map(mode => (
+                <button key={mode} aria-pressed={layoutMode === mode} onClick={() => setLayoutMode(mode)}>
+                  {mode === '3d-focus' ? t('3D only') : mode === 'balanced' ? t('3D + results') : t('Results')}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -814,20 +843,20 @@ export function Dashboard() {
       )}
 
       {/* Replay View */}
-      {!isSimRunning && isReplaying && layoutMode === '3d-focus' && (
+      {!isSimRunning && isReplaying && !isPhone && layoutMode === '3d-focus' && (
         <div className="space-y-3">
           <LiveSimulationView
             progress={replayProgress}
             elapsedSeconds={0}
             simDuration={replayDuration}
-            height="calc(100vh - 220px)"
+            height="calc(100vh - 252px)"
           />
           <ReplayController />
         </div>
       )}
-      {!isSimRunning && isReplaying && layoutMode === 'balanced' && (
+      {!isSimRunning && isReplaying && !isPhone && layoutMode === 'balanced' && (
         <div className="space-y-3">
-          <div className="flex gap-4" style={{ height: 'calc(100vh - 260px)' }}>
+          <div className="flex gap-4" style={{ height: 'calc(100vh - 252px)' }}>
             <div className="flex-[7] min-w-0">
               <LiveSimulationView
                 progress={replayProgress}
@@ -855,9 +884,9 @@ export function Dashboard() {
           <ReplayController />
         </div>
       )}
-      {!isSimRunning && isReplaying && layoutMode === 'dashboard-focus' && (
+      {!isSimRunning && isReplaying && !isPhone && layoutMode === 'dashboard-focus' && (
         <div className="space-y-3">
-          <div className="flex gap-4" style={{ height: 'calc(100vh - 260px)' }}>
+          <div className="flex gap-4" style={{ height: 'calc(100vh - 252px)' }}>
             <div className="flex-[3] min-w-[200px] max-w-[320px]">
               <LiveSimulationView
                 progress={replayProgress}
@@ -886,11 +915,34 @@ export function Dashboard() {
         </div>
       )}
 
+      {/* Phone replay: the line in 3D on top, playback controls, then the numbers */}
+      {!isSimRunning && isReplaying && isPhone && (
+        <div className="space-y-3">
+          <div className="phone-stage">
+            <LiveSimulationView
+              progress={replayProgress}
+              elapsedSeconds={0}
+              simDuration={replayDuration}
+              height="100%"
+            />
+          </div>
+          <ReplayController />
+          {kpis && hasStations && statWidgets.length > 0 && (
+            <h3 className="phone-heading">{t('Final results')}</h3>
+          )}
+          {kpis && hasStations && statWidgets.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 phone-kpis">
+              {statWidgets.map((w) => renderWidget(w, displayKpis, model, navigateToStation, lastResult, { startDayOfWeek, startHour }))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* No results — empty state with call-to-action */}
       {!kpis && !isSimRunning && (
         <div className="space-y-6">
           {/* Guided empty state: tells a first-time user exactly what to do next */}
-          <div className="dock-panel" style={{ padding: '22px 24px 20px' }}>
+          <div className="dock-panel" style={{ padding: isPhone ? '14px 16px' : '22px 24px 20px' }}>
             {!hasSimulatableElements ? (
               <>
                 <div className="text-label" style={{ marginBottom: 6 }}>{t('Get started')}</div>
@@ -921,20 +973,20 @@ export function Dashboard() {
                   <h2 style={{ fontSize: 20, fontWeight: 600, color: 'var(--t1)', margin: 0, letterSpacing: '-0.3px' }}>{model.name || 'Untitled model'}</h2>
                   <p style={{ fontSize: 13, color: 'var(--t2)', margin: '4px 0 0' }}>
                     {model.stations.length} station{model.stations.length === 1 ? '' : 's'} · {model.buffers.length} buffer{model.buffers.length === 1 ? '' : 's'} · {model.products.length} product{model.products.length === 1 ? '' : 's'}
-                    {' — '}simulating {duration >= 86400 ? `${duration / 86400} day${duration === 86400 ? '' : 's'}` : `${duration / 3600} hour${duration === 3600 ? '' : 's'}`}. Change it under Settings in the ribbon.
+                    {' — '}simulating {duration >= 86400 ? `${duration / 86400} day${duration === 86400 ? '' : 's'}` : `${duration / 3600} hour${duration === 3600 ? '' : 's'}`}.{isPhone ? '' : ' Change it under Settings in the ribbon.'}
                   </p>
                   {!simpleMode && (
                     <p style={{ fontSize: 12, color: 'var(--t3)', margin: '6px 0 0' }}>{t('Results include OEE, throughput, bottlenecks, WIP trends and a schedule Gantt.')}</p>
                   )}
                 </div>
-                <Button size="lg" onClick={handleRunSimulation} icon={<PlayIcon className="w-4 h-4" />}>{t('Run simulation')}</Button>
+                {!isPhone && <Button size="lg" onClick={handleRunSimulation} icon={<PlayIcon className="w-4 h-4" />}>{t('Run simulation')}</Button>}
               </div>
             )}
           </div>
 
           {/* The line in 3D, so the first thing on this page is the factory itself */}
           {hasSimulatableElements && (
-            <div className="dock-panel relative overflow-hidden" style={{ height: 'calc(100vh - 330px)', minHeight: 360, padding: 0 }}>
+            <div className="dock-panel relative overflow-hidden" style={isPhone ? { height: 'min(98vw, 54vh)', minHeight: 280, padding: 0 } : { height: 'calc(100vh - 330px)', minHeight: 360, padding: 0 }}>
               <Suspense fallback={<div className="flex items-center justify-center h-full" style={{ color: 'var(--t3)' }}>{t('Loading 3D view...')}</div>}>
                 <Factory3DView />
               </Suspense>
@@ -947,7 +999,7 @@ export function Dashboard() {
 
       {/* Plain-language summary of the run */}
       {kpis && !isSimRunning && (activeSection === 'all' || activeSection === 'overview') && (
-        <ResultsSummary kpis={kpis} model={model} durationSeconds={duration} onStationClick={navigateToStation} />
+        <ResultsSummary kpis={kpis} model={model} durationSeconds={duration} onStationClick={isPhone ? undefined : navigateToStation} />
       )}
 
       {/* Warehouse elements (racks, forklifts, orders, inventory) */}
@@ -965,7 +1017,7 @@ export function Dashboard() {
 
       {/* Stat Cards Row */}
       {kpis && hasStations && statWidgets.length > 0 && (activeSection === 'all' || activeSection === 'overview') && (
-        <div id="dash-overview" className="grid gap-4 scroll-mt-12" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+        <div id="dash-overview" className={`grid ${isPhone ? 'gap-2 phone-kpis' : 'gap-4'} scroll-mt-12`} style={{ gridTemplateColumns: isPhone ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(190px, 1fr))' }}>
           {statWidgets.map((w) => renderWidget(w, displayKpis, model, navigateToStation, lastResult, { startDayOfWeek, startHour }))}
           {kpis.delivery && kpis.delivery.onTimeRate != null && kpis.delivery.onTimeRate < 1.0 && (
             <StatCard
@@ -1318,7 +1370,9 @@ function renderWidget(config: DashboardWidgetConfig, kpis: KPIData, model: any, 
       return (
         <Card key={config.id}>
           <CardHeader title={t('Material Flow')} subtitle={t('Sankey diagram — link width proportional to throughput')} />
-          <SankeyChart kpis={kpis} model={model} result={result ?? null} />
+          <Suspense fallback={<div style={{ minHeight: 320, padding: 24, color: 'var(--t3)' }}>{t('Loading…')}</div>}>
+            <SankeyChart kpis={kpis} model={model} result={result ?? null} />
+          </Suspense>
         </Card>
       );
     case 'cycle-time-pareto':

@@ -12,9 +12,11 @@ import { M } from './shared/materials';
 import { productColorNum, PRODUCT_PALETTE, type ProductRef } from '../../../utils/productColors';
 import { StationWorker, Walker, type HumanState } from './shared/HumanBehaviour';
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
+import { FABKIT_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
-import { buildSurroundings, frameLayout, SURROUNDINGS_SHARED_MATS, type LayoutInfo } from './shared/Surroundings';
+import { useIsPhone, isPhoneNow } from '../../../hooks/useIsPhone';
+import { buildSurroundings, frameLayout, layoutExtent, SURROUNDINGS_SHARED_MATS, type LayoutInfo } from './shared/Surroundings';
 import { buildRackWarehouse, rackLayoutOf, rackEquipmentOf, initialMoves, type RackWarehouse } from './shared/RackWarehouse';
 import { PostProcessingPipeline } from './shared/PostProcessing';
 import { DynamicLightingManager } from './shared/DynamicLighting';
@@ -63,6 +65,93 @@ const SCALE = 0.02;
 const LABEL_SCALE: [number, number] = [0.16, 0.04];
 const STATS_SCALE: [number, number] = [0.15, 0.0375];
 
+/** Sharp on small views (phones), capped on large ones to hold the frame rate. */
+const maxPixelRatio = (w: number, h: number) => Math.min(window.devicePixelRatio, w * h < 400_000 ? 2 : 1.5);
+
+/** Screen height of a label's canvas in CSS pixels (its text is about 3/8 of that). */
+const LABEL_PX = 36;
+
+/** Size label sprites in real pixels, so they read the same on a phone and a monitor. */
+function sizeLabels(s: { scene: THREE.Scene; camera: THREE.PerspectiveCamera }, heightPx: number, widthPx: number) {
+  const unit = (2 * Math.tan((s.camera.fov * Math.PI) / 360) * LABEL_PX) / Math.max(1, heightPx);
+  s.scene.traverse((o) => {
+    if (!o.userData.isLabel) return;
+    const parent = o.parent?.scale.x || 1;
+    o.scale.set((unit * 4) / parent, unit / parent, 1);
+    // Small screens: name the stations only, so names don't pile up
+    o.userData.hideNarrow = widthPx < 560 && o.userData.minor;
+  });
+}
+
+const LABEL_POS = new THREE.Vector3();
+
+/**
+ * Hide names that would print over another one. The bottleneck and the
+ * selected machine win, then stations, then buffers and conveyors.
+ */
+function declutterLabels(groups: Iterable<THREE.Group>, camera: THREE.Camera, w: number, h: number, bottleneckId: string, selectedId: string | null) {
+  const items: { sprite: THREE.Sprite; x: number; y: number; half: number; tall: number; rank: number }[] = [];
+  for (const g of groups) {
+    const sprite = g.children.find((c) => c.userData.isLabel) as THREE.Sprite | undefined;
+    if (!sprite) continue;
+    const p = sprite.getWorldPosition(LABEL_POS).project(camera);
+    const id = g.userData.nodeId as string;
+    items.push({
+      sprite, x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h,
+      half: ((sprite.userData.textWidth ?? 200) / 512) * LABEL_PX * 2,
+      tall: id === bottleneckId ? 1 : 0, // the BOTTLENECK tag sits above its name
+      rank: id === selectedId || id === bottleneckId ? 0 : sprite.userData.minor ? 2 : 1,
+    });
+  }
+  items.sort((a, b) => a.rank - b.rank || b.y - a.y);
+  const shown: typeof items = [];
+  for (const it of items) {
+    const clash = shown.some((o) =>
+      Math.abs(o.x - it.x) < o.half + it.half + 2 &&
+      it.y > o.y - 19 * (1 + o.tall) && it.y < o.y + 19 * (1 + it.tall));
+    it.sprite.userData.crowded = clash;
+    if (!clash) shown.push(it);
+  }
+}
+
+/** Smooth camera move; the user grabbing the view cancels it. */
+interface CameraMove { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; k: number; dur: number }
+const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+interface CameraState {
+  camera: THREE.PerspectiveCamera; controls: OrbitControls; scene: THREE.Scene;
+  layoutInfo: LayoutInfo | null; move: CameraMove | null; userMovedCamera: boolean; dir: THREE.DirectionalLight;
+}
+
+function moveCamera(s: CameraState, position: THREE.Vector3, target: THREE.Vector3, dur: number) {
+  if (dur <= 0 || reducedMotion()) {
+    s.move = null;
+    s.camera.position.copy(position);
+    s.controls.target.copy(target);
+    s.controls.update();
+    return;
+  }
+  s.move = { p0: s.camera.position.clone(), t0: s.controls.target.clone(), p1: position.clone(), t1: target.clone(), k: 0, dur };
+}
+
+/** Fit the whole layout in view. `intro` glides in from further out. */
+function frameView(s: CameraState, how: 'jump' | 'glide' | 'intro') {
+  if (!s.layoutInfo || s.layoutInfo.nodes.length === 0) return;
+  const f = frameLayout(s.layoutInfo, s.camera.fov, s.camera.aspect);
+  const dist = f.position.distanceTo(f.target);
+  s.controls.maxDistance = Math.max(50, dist * 2.5);
+  if (s.scene.fog instanceof THREE.Fog) { s.scene.fog.near = dist * 1.8; s.scene.fog.far = dist * 5; }
+  s.userMovedCamera = false;
+  if (how === 'intro' && !reducedMotion()) {
+    const away = f.position.clone().sub(f.target).multiplyScalar(1.35).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.35);
+    s.camera.position.copy(f.target).add(away);
+    s.controls.target.copy(f.target);
+    moveCamera(s, f.position, f.target, 2);
+  } else {
+    moveCamera(s, f.position, f.target, how === 'glide' ? 0.8 : 0);
+  }
+}
+
 function createTextSprite(text: string): THREE.Sprite {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
@@ -94,12 +183,15 @@ function createTextSprite(text: string): THREE.Sprite {
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; // crisp when drawn small
+  tex.anisotropy = 4;
   // toneMapped:false keeps label colours exact (white box, dark text)
   // Constant on-screen size (sizeAttenuation off) so names stay readable when zoomed out
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, toneMapped: false, sizeAttenuation: false });
   const sprite = new THREE.Sprite(mat);
+  sprite.userData.textWidth = pw;
   sprite.scale.set(LABEL_SCALE[0], LABEL_SCALE[1], 1);
+  sprite.userData.isLabel = true;
   return sprite;
 }
 
@@ -2053,6 +2145,8 @@ function rebuildSurroundings(s: { scene: THREE.Scene; surroundings: THREE.Group 
 
 export function Factory3DView() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const isPhone = useIsPhone();
+  const [fabkitLoads, setFabkitLoads] = useState(0);
   const [scenery, setScenery] = useState<boolean>(() => {
     try { return localStorage.getItem('fs3d-scenery') !== 'off'; } catch { return true; }
   });
@@ -2082,14 +2176,14 @@ export function Factory3DView() {
     mouse: THREE.Vector2;
     animator: SimulationAnimator;
     lastAmbientSpawn: number;
-    bottleneckOrbit: THREE.PointLight;
     bottleneckLabel: THREE.Sprite;
     bottleneckNodeId: string;
     bottleneckMaxUtil: number;
     lastFlyToSignal: number;
-    flyToTarget: THREE.Vector3 | null;
-    flyToProgress: number;
-    flyToStart: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
+    move: CameraMove | null;
+    userMovedCamera: boolean;
+    dir: THREE.DirectionalLight;
+    lastSeek: number;
     conveyorParts: ConveyorPart[];
     surroundings: THREE.Group | null;
     layoutInfo: LayoutInfo | null;
@@ -2173,9 +2267,9 @@ export function Factory3DView() {
     // whole app for ~1 min on open and stalled the replay.
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(maxPixelRatio(width, height));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -2188,11 +2282,18 @@ export function Factory3DView() {
     scene.fog = new THREE.Fog(0xdde4ec, 45, 90);
 
     // Camera
-    const camera = new THREE.PerspectiveCamera(50, width / height, 0.05, 200);
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 600);
     camera.position.set(6, 10, 6);
 
     // Controls
     const controls = new OrbitControls(camera, renderer.domElement);
+    // Stop automatic re-framing once the user drags, pinches or zooms
+    controls.addEventListener('start', () => {
+      const s = sceneRef.current;
+      if (s) { s.userMovedCamera = true; s.move = null; }
+    });
+    // Touch: swipe sideways turns the view, swipe up or down scrolls the page
+    if (isPhoneNow()) renderer.domElement.style.touchAction = 'pan-y';
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
@@ -2204,59 +2305,51 @@ export function Factory3DView() {
     const cameraBookmarks = new CameraBookmarks(camera, controls);
 
     // Lights — factory interior
-    const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.2);
     scene.add(ambient);
 
     // Main directional light with shadow casting
-    const dir = new THREE.DirectionalLight(0xffffff, 2.6);
+    const dir = new THREE.DirectionalLight(0xfff7ec, 3.2);
     dir.position.set(10, 18, 8);
     dir.castShadow = true;
-    dir.shadow.mapSize.width = 1024;
-    dir.shadow.mapSize.height = 1024;
+    dir.shadow.mapSize.width = 2048;
+    dir.shadow.mapSize.height = 2048;
     dir.shadow.camera.left = -30;
     dir.shadow.camera.right = 30;
     dir.shadow.camera.top = 30;
     dir.shadow.camera.bottom = -30;
     dir.shadow.camera.near = 1;
     dir.shadow.camera.far = 80;
-    dir.shadow.bias = -0.0003;
-    scene.add(dir);
+    dir.shadow.bias = -0.0002;
+    dir.shadow.normalBias = 0.03;
+    dir.shadow.radius = 3;
+    scene.add(dir, dir.target);
 
     // Fill light
-    const fill = new THREE.DirectionalLight(0xe8f0ff, 0.8);
+    const fill = new THREE.DirectionalLight(0xcfe0ff, 0.6);
     fill.position.set(-8, 14, -6);
     scene.add(fill);
 
     // Hemisphere — sky blue, warm ground bounce
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa5b1, 0.7);
+    const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x8a8f96, 0.55);
     scene.add(hemi);
 
     // (Ceiling spotlights removed: 6 per-fragment lights for no analytical value.)
 
     // Factory floor — light neutral (CAE viewport style)
     const groundGeo = new THREE.PlaneGeometry(100, 100);
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0xd5dbe2, roughness: 0.9, metalness: 0.0 });
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, roughness: 0.9, metalness: 0.0 });
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
     // Floor grid — bright lines visible against dark floor
-    const grid = new THREE.GridHelper(60, 60, 0x9aa6b4, 0xb9c3ce);
+    const grid = new THREE.GridHelper(100, 100, 0xa3aebb, 0xa3aebb);
     grid.position.y = 0.003;
     (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.6;
+    (grid.material as THREE.Material).opacity = 0.45;
     scene.add(grid);
-
-    // Yellow safety lane markings — brighter, more visible
-    const laneMat = new THREE.MeshBasicMaterial({ color: 0xe0b100, transparent: true, opacity: 0.35 });
-    const laneGeo = new THREE.BoxGeometry(40, 0.004, 0.06);
-    const laneH = new THREE.Mesh(laneGeo, laneMat);
-    laneH.position.set(0, 0.004, 0);
-    scene.add(laneH);
-    const laneV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.004, 40), laneMat);
-    laneV.position.set(0, 0.004, 0);
-    scene.add(laneV);
 
     // Selection ring
     const selectionRing = createSelectionRing();
@@ -2266,14 +2359,20 @@ export function Factory3DView() {
 
     const animator = new SimulationAnimator(scene);
 
-    // Bottleneck orbiting light
-    const bottleneckOrbit = new THREE.PointLight(0xff8800, 0, 5);
-    bottleneckOrbit.name = '_orbitLight';
-    scene.add(bottleneckOrbit);
+    // Bottleneck marker
     const bottleneckLabel = createTextSprite('⚠ BOTTLENECK');
     bottleneckLabel.visible = false;
-    bottleneckLabel.scale.set(0.19, 0.0475, 1);
+    bottleneckLabel.center.set(0.5, -0.1); // stacks right above the station name
     scene.add(bottleneckLabel);
+    // Marks the bottleneck on the floor; the machine keeps its own colours
+    const bottleneckRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.94, 1, 64),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
+    );
+    bottleneckRing.rotation.x = -Math.PI / 2;
+    bottleneckRing.position.y = 0.03;
+    bottleneckRing.visible = false;
+    scene.add(bottleneckRing);
 
     const state = {
       renderer,
@@ -2298,15 +2397,15 @@ export function Factory3DView() {
       hudVisible: false,
       lastHUDSync: 0,
       lastAmbientSpawn: 0,
-      bottleneckOrbit,
       bottleneckLabel,
       bottleneckNodeId: '' as string,
       bottleneckMaxUtil: 0,
       // Camera fly-to state
       lastFlyToSignal: 0,
-      flyToTarget: null as THREE.Vector3 | null,
-      flyToProgress: 0,
-      flyToStart: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
+      move: null as CameraMove | null,
+      userMovedCamera: false,
+      dir,
+      lastSeek: 0,
       // Conveyor parts — animated boxes on connections
       conveyorParts: [] as ConveyorPart[],
       surroundings: null,
@@ -2414,7 +2513,7 @@ export function Factory3DView() {
     // ── Factory environment enhancement ──────────────────────────────────────
 
     // Floor material — kept in sync with creation values above
-    groundMat.color.setHex(0xd5dbe2); // light neutral floor (CAE viewport look)
+    groundMat.color.setHex(0xb4bcc6); // light neutral floor (CAE viewport look)
     groundMat.roughness = 0.9;
     groundMat.metalness = 0.0;
 
@@ -2434,23 +2533,65 @@ export function Factory3DView() {
 
     // Animation loop
     let frameCount = 0;
+    let motionTime = 0, swayTime = 0, slowSum = 0, slowN = 0;
+    const calm = reducedMotion();
+    const UP = new THREE.Vector3(0, 1, 0);
     function animate() {
       state.animFrameId = requestAnimationFrame(animate);
       // Hidden (e.g. replay in 2D mode keeps this view mounted): skip the frame.
       if (!container!.isConnected || container!.clientWidth === 0 || container!.clientHeight === 0) return;
-      state.controls.update();
       const dt = state.clock.getDelta();
-      const elapsed = state.clock.elapsedTime;
-      const safeDt = dt > 0.1 ? 0.016 : dt;
+      const frameDt = Math.min(dt, 0.05);
+      const cameraDt = Math.min(dt, 0.25); // slow devices still finish a move on time
       frameCount++;
 
       // Get live simulation state once per frame
       const liveState = useLiveSimulationStore.getState();
+      // A paused replay freezes parts, people and machines, not just the clock
+      const frozen = liveState.isReplaying && liveState.replayPaused;
+      const safeDt = frozen ? 0 : frameDt;
+      motionTime += safeDt;
+      const elapsed = motionTime;
+
+      // Slow device: draw fewer pixels rather than fewer frames
+      if (dt < 1) { slowSum += dt; slowN++; }
+      if (slowN >= 45) {
+        const ratio = renderer.getPixelRatio();
+        if (slowSum / slowN > 0.045 && ratio > 1) renderer.setPixelRatio(Math.max(1, ratio - 0.5));
+        slowSum = 0; slowN = 0;
+      }
+
+      // Camera: finish a move, or sway gently while the replay plays
+      if (state.move) {
+        const m = state.move;
+        m.k = Math.min(1, m.k + cameraDt / m.dur);
+        const e = m.k < 0.5 ? 4 * m.k ** 3 : 1 - Math.pow(-2 * m.k + 2, 3) / 2;
+        state.camera.position.lerpVectors(m.p0, m.p1, e);
+        state.controls.target.lerpVectors(m.t0, m.t1, e);
+        if (m.k >= 1) state.move = null;
+        swayTime = 0;
+      } else if (liveState.isReplaying && !frozen && !state.userMovedCamera && !calm) {
+        const before = Math.sin(swayTime * 0.16);
+        swayTime += cameraDt;
+        state.camera.position.sub(state.controls.target)
+          .applyAxisAngle(UP, (Math.sin(swayTime * 0.16) - before) * 0.13)
+          .add(state.controls.target);
+      }
+      state.controls.update();
+
+      // After a jump in the replay, clear parts still travelling from before it
+      if (liveState.replaySeek.n !== state.lastSeek) {
+        state.lastSeek = liveState.replaySeek.n;
+        state.animator.clear();
+      }
 
       // ── Label LOD — throttled to every 4 frames ───────────
       if (frameCount % 4 === 0) {
-        const selectedId = useModelStore.getState().selectedNodeId;
         const hasLiveData = Object.keys(liveState.stationStates).length > 0;
+        if (frameCount % 12 === 0) {
+          declutterLabels(state.nodeGroups.values(), camera, container!.clientWidth, container!.clientHeight,
+            state.bottleneckMaxUtil > 0.8 ? state.bottleneckNodeId : '', useModelStore.getState().selectedNodeId);
+        }
         state.nodeGroups.forEach(group => {
           group.traverse(child => {
             if ((child as THREE.Sprite).isSprite) {
@@ -2461,8 +2602,9 @@ export function Factory3DView() {
               if (isStats) {
                 // Stats badges: always visible during simulation, fixed small size
                 if (hasLiveData && sprite.userData._active) {
-                  sprite.visible = true;
-                  sprite.material.opacity = distToNode > 20 ? 0.4 : distToNode > 10 ? 0.7 : 1.0;
+                  // Too small to read from far away
+                  sprite.visible = distToNode < 13;
+                  sprite.material.opacity = 1;
                 } else {
                   sprite.visible = false;
                 }
@@ -2470,12 +2612,9 @@ export function Factory3DView() {
                 // Name labels: fixed size, always visible during sim but dim at distance
                 // Annotation boxes stay legible (engineering view): fully
                 // opaque up close, gently faded only when far away.
-                let opacity = 1.0;
-                if (distToNode > 30) opacity = 0.75;
-                void hasLiveData;
-                if (group.userData.nodeId === selectedId) opacity = 1;
+                const opacity = 1.0;
                 sprite.material.opacity = opacity;
-                sprite.visible = opacity > 0.01;
+                sprite.visible = opacity > 0.01 && !sprite.userData.hideNarrow && !sprite.userData.crowded;
               }
             }
           });
@@ -2878,9 +3017,6 @@ export function Factory3DView() {
           const group = state.nodeGroups.get(id);
           if (!group) continue;
 
-          // Skip bottleneck node — handled separately
-          if (id === state.bottleneckNodeId) continue;
-
           group.scale.setScalar(1.0);
 
           // Interior light — ALWAYS stays blue, only intensity changes
@@ -2956,7 +3092,7 @@ export function Factory3DView() {
         state.nodeGroups.forEach((group) => {
           const statsSprite = group.getObjectByName('_statsSprite') as THREE.Sprite | undefined;
           if (!statsSprite) return;
-          statsSprite.visible = isLive;
+          if (!isLive) statsSprite.visible = false;
           if (isLive) {
             const nodeName = group.userData.nodeName as string || '';
             const st = liveState.stationStates[nodeName] || 'idle';
@@ -3029,49 +3165,17 @@ export function Factory3DView() {
       if (state.bottleneckNodeId && state.bottleneckMaxUtil > 0.8) {
         const bnGroup = state.nodeGroups.get(state.bottleneckNodeId);
         if (bnGroup) {
-          // Orbiting amber light — wider radius, higher intensity
-          const orbitAngle = elapsed * 0.9;
-          state.bottleneckOrbit.position.set(
-            bnGroup.position.x + Math.cos(orbitAngle) * 1.8,
-            2.4,
-            bnGroup.position.z + Math.sin(orbitAngle) * 1.8
-          );
-          state.bottleneckOrbit.intensity = 2.5 + 0.5 * Math.sin(elapsed * 5);
-          state.bottleneckOrbit.color.setHex(0xff8800);
-
-          // Bottleneck label always visible
+          const name = bnGroup.children.find((c) => c.userData.isLabel);
           state.bottleneckLabel.visible = true;
-          state.bottleneckLabel.position.set(
-            bnGroup.position.x, 2.2, bnGroup.position.z
-          );
+          if (name) name.getWorldPosition(state.bottleneckLabel.position);
+          else state.bottleneckLabel.position.set(bnGroup.position.x, 2.2, bnGroup.position.z);
 
-          // Machine shell orange emissive pulse
-          bnGroup.traverse(child => {
-            if (!(child as THREE.Mesh).isMesh) return;
-            const mesh = child as THREE.Mesh;
-            const name = mesh.name;
-            // Pulse the main body/shell meshes, skip lamps/lights/footprints
-            if (name.startsWith('lamp_') || name === '_footprint' || name === 'statusLight') return;
-            const m = mesh.material as THREE.MeshStandardMaterial;
-            if (!m.emissive) return;
-            // Only pulse opaque body meshes (not glass, not tiny details)
-            if (m.transparent) return;
-            // Cache original emissive if not already saved
-            if (mesh.userData._origEmissive === undefined) {
-              mesh.userData._origEmissive = m.emissive.getHex();
-              mesh.userData._origEmissiveI = m.emissiveIntensity;
-            }
-            m.emissive.setHex(0xff4400);
-            m.emissiveIntensity = 0.1 + 0.08 * Math.sin(elapsed * 3);
-          });
-
-          // Footprint amber glow — pulsing
-          const fp = bnGroup.getObjectByName('_footprint') as THREE.Mesh;
-          if (fp) {
-            const fm = fp.material as THREE.MeshStandardMaterial;
-            fm.emissive.setHex(0xff6600);
-            fm.emissiveIntensity = 0.2 + 0.1 * Math.sin(elapsed * 2);
-          }
+          const pulse = (elapsed * 0.6) % 1;
+          const size = Math.max(bnGroup.userData.halfX ?? 0.8, bnGroup.userData.halfZ ?? 0.6) + 0.7;
+          bottleneckRing.visible = true;
+          bottleneckRing.position.set(bnGroup.position.x, 0.03, bnGroup.position.z);
+          bottleneckRing.scale.setScalar(size * (1 + pulse * 0.35));
+          bottleneckRing.material.opacity = 0.95 * (1 - pulse);
 
           // Status lamp blinks 3× faster (rapid red flash)
           if (frameCount % 2 === 0) {
@@ -3086,7 +3190,7 @@ export function Factory3DView() {
           }
         }
       } else {
-        state.bottleneckOrbit.intensity = 0;
+        bottleneckRing.visible = false;
         state.bottleneckLabel.visible = false;
         // Reset all shell glows and footprints
         if (frameCount % 30 === 0) {
@@ -3117,31 +3221,18 @@ export function Factory3DView() {
       // ── Camera fly-to bottleneck — smooth animation ──
       const flySignal = useLiveSimulationStore.getState().flyToBottleneck3DSignal;
       if (flySignal > state.lastFlyToSignal) {
-        state.lastFlyToSignal = flySignal;
         // Find the current bottleneck node position
         if (state.bottleneckNodeId) {
           const bnGroup = state.nodeGroups.get(state.bottleneckNodeId);
           if (bnGroup) {
-            state.flyToTarget = bnGroup.position.clone();
-            state.flyToProgress = 0;
-            state.flyToStart = {
-              pos: state.camera.position.clone(),
-              target: state.controls.target.clone(),
-            };
+            state.lastFlyToSignal = flySignal; // kept waiting until a station is known
+            const to = bnGroup.position.clone().setY(0.8);
+            const from = state.camera.position.clone().sub(state.controls.target).normalize().multiplyScalar(camera.aspect < 1.3 ? 11 : 8);
+            state.userMovedCamera = true;
+            moveCamera(state, to.clone().add(from), to, 1.2);
           }
         }
       }
-      // Animate fly-to
-      if (state.flyToTarget && state.flyToStart && state.flyToProgress < 1) {
-        state.flyToProgress = Math.min(1, state.flyToProgress + safeDt * 1.5);
-        const t = 1 - Math.pow(1 - state.flyToProgress, 3); // ease-out cubic
-        const dest = state.flyToTarget;
-        const endPos = new THREE.Vector3(dest.x + 4, 4.5, dest.z + 4);
-        state.camera.position.lerpVectors(state.flyToStart.pos, endPos, t);
-        state.controls.target.lerpVectors(state.flyToStart.target, dest, t);
-        state.controls.update();
-      }
-
       // ── Enhanced animation systems ───────────────────────────────────
       if (state.dynamicLighting || state.particleEffects) {
         // Sync lighting + particle states with live simulation
@@ -3192,6 +3283,14 @@ export function Factory3DView() {
           });
         }
         state.operatorAnimation.update(safeDt, elapsed);
+      }
+      // Detailed machines run while their station works (and in the design view)
+      {
+        const live = liveState.isReplaying || useSimulationStore.getState().isRunning;
+        state.nodeGroups.forEach((group) => {
+          const motion = group.userData.fabkitMotion as FabKitMotion | undefined;
+          motion?.update(safeDt, !live || liveState.stationStates[group.userData.nodeName] === 'processing');
+        });
       }
       // Robot cells: program runs while the station processes, parks / holds / stops otherwise
       {
@@ -3319,9 +3418,17 @@ export function Factory3DView() {
       for (const entry of entries) {
         const { width: w, height: h } = entry.contentRect;
         if (w === 0 || h === 0) continue;
+        const prevAspect = camera.aspect;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        renderer.setPixelRatio(maxPixelRatio(w, h));
+        sizeLabels(state, h, w);
+        // Re-frame the line when the view changes shape (phone rotation, a
+        // hidden panel appearing), unless the user has moved the camera
+        if (state.framed && !state.userMovedCamera && Math.abs(camera.aspect - prevAspect) / prevAspect > 0.05) {
+          frameView(state, 'jump');
+        }
         if (state.postProcessing) {
           state.postProcessing.setSize(w, h);
         }
@@ -3476,6 +3583,7 @@ export function Factory3DView() {
       }
     }
 
+    let rebuilt = false;
     // Add or update nodes
     nodes.forEach(n => {
       const pos = positions3d.get(n.id)!;
@@ -3486,7 +3594,9 @@ export function Factory3DView() {
         const group = s.nodeGroups.get(n.id)!;
         // Check if library model changed — if so, rebuild
         if ((n.libraryModelId || '') !== (group.userData.libraryModelId || '') ||
+            (group.userData.fabkitPending && isFabKitReady(group.userData.fabkitPending)) ||
             (isRackNode(n) && group.userData.rackSig !== rackSignature(n, !model.connections.some(c => c.source === n.id || c.target === n.id)))) {
+          if (group.userData.fabkitPending) rebuilt = true;
           s.scene.remove(group);
           group.traverse((obj: any) => {
             if (obj.isMesh) {
@@ -3504,6 +3614,8 @@ export function Factory3DView() {
         // Create new — use library override or name-based variant for stations/buffers/merges
         let rack: RackWarehouse | null = null;
         let group: THREE.Group;
+        const fabkit = PEOPLE_TYPES.has(n.type) ? undefined : FABKIT_BY_LIBRARY_ID[n.libraryModelId || ''];
+        const detailed = !!fabkit && isFabKitReady(fabkit) && !isRackNode(n);
         if (isRackNode(n)) {
           // Pallet racks from the element's layout (same geometry as the engine)
           // Standalone (no connections) = a distribution centre: draw its dock doors
@@ -3516,10 +3628,17 @@ export function Factory3DView() {
           group.userData.rackDesignMoves = initialMoves(rackLayoutOf(n.data), n.data?.skus || [], equipment);
           rack.showAt({ moves: group.userData.rackDesignMoves }, 0);
           group.userData.rackMode = 'design';
+        } else if (detailed) {
+          group = buildFabKit(fabkit);
         } else {
           group = n.type === 'operator' && !n.libraryModelId
             ? buildOperatorCrew(Math.round(n.data?.count ?? 1), n.id)
             : getNodeBuilder(n.type, n.name, n.libraryModelId)();
+        }
+        if (fabkit && !detailed) {
+          // The built-in machine stands in until the detailed one has loaded
+          group.userData.fabkitPending = fabkit;
+          loadFabKit(fabkit).then(() => setFabkitLoads(v => v + 1), (err) => { console.warn('Detailed machine not available, keeping the built-in one:', err); group.userData.fabkitPending = undefined; });
         }
         group.userData.nodeId = n.id;
         group.userData.nodeType = n.type;
@@ -3528,7 +3647,7 @@ export function Factory3DView() {
         group.position.set(x3d, 0, z3d);
 
         // Add glass enclosure + interior light to stations that don't have one
-        if (n.type === 'station' && !group.getObjectByName('interiorLight')) {
+        if (n.type === 'station' && !detailed && !group.getObjectByName('interiorLight')) {
           // Glass side panels — scaled from shared geometry
           const glassL = new THREE.Mesh(GLASS_GEO, GLASS_MAT);
           glassL.scale.set(0.02, 0.8, 1.0);
@@ -3550,7 +3669,7 @@ export function Factory3DView() {
         // Real-world scale (1 unit = 1 m). Most machine models are built
         // close to life size, but people, robots and vehicles were modelled
         // at roughly half size, which made machines look gigantic.
-        if (!rack && !PEOPLE_TYPES.has(n.type) && !FLOW_ALIGNED_MODELS.has(n.libraryModelId || '')) {
+        if (!rack && !detailed && !PEOPLE_TYPES.has(n.type) && !FLOW_ALIGNED_MODELS.has(n.libraryModelId || '')) {
           if (!group.userData.robotCell) paintMachine(group, n.libraryModelId || n.type);
         }
         const realScale = REAL_SCALE[n.type];
@@ -3597,8 +3716,8 @@ export function Factory3DView() {
         const label = createTextSprite(n.name);
         // Just above the machine (labels are in the group's scaled space)
         label.position.set(0, (half.top + 0.45) / (group.scale.y || 1), 0);
-        // Screen-constant size: undo the group's real-scale factor (AGV, humanoid…)
-        label.scale.divideScalar(group.scale.x || 1);
+        // Sized in pixels by sizeLabels(), which also undoes the group's scale
+        label.userData.minor = n.type === 'buffer' || n.type === 'source' || n.type === 'sink' || n.type === 'conveyor';
         group.add(label);
 
         // Stats badge (shown during simulation/replay for stations)
@@ -3857,15 +3976,27 @@ export function Factory3DView() {
       routes: [...conveyorRoutes.values()],
     };
     rebuildSurroundings(s, sceneryRef.current);
+    const el = containerRef.current;
+    if (el) sizeLabels(s, el.clientHeight, el.clientWidth);
+    if (nodes.length > 0) {
+      // Fit the shadow map to the layout: the same texture, much sharper shadows
+      const x = layoutExtent(s.layoutInfo);
+      s.dir.target.position.set(x.x, 0, x.z);
+      s.dir.position.set(x.x + x.r * 0.7, x.r * 1.15 + 4, x.z + x.r * 0.95);
+      const cam = s.dir.shadow.camera;
+      cam.left = cam.bottom = -x.r; cam.right = cam.top = x.r;
+      cam.near = 1; cam.far = x.r * 4 + 20;
+      cam.updateProjectionMatrix();
+    }
     if (!s.framed && nodes.length > 0) {
-      const f = frameLayout(s.layoutInfo, s.camera.fov);
-      s.camera.position.copy(f.position);
-      s.controls.target.copy(f.target);
-      s.controls.update();
+      frameView(s, 'intro');
       s.framed = true;
+    } else if (rebuilt && !s.userMovedCamera) {
+      // Detailed machines arrived with other dimensions: settle on the new fit
+      frameView(s, 'glide');
     }
 
-  }, [model.stations, model.buffers, model.extraNodes, model.connections]);
+  }, [model.stations, model.buffers, model.extraNodes, model.connections, fabkitLoads]);
 
   // ── Sync floor plan background image onto ground plane ─────────────────────
 
@@ -3975,11 +4106,7 @@ export function Factory3DView() {
             action: () => {
               const s = sceneRef.current;
               if (!s) return;
-              if (!s.layoutInfo || s.layoutInfo.nodes.length === 0) return;
-              const f = frameLayout(s.layoutInfo, s.camera.fov);
-              s.camera.position.copy(f.position);
-              s.controls.target.copy(f.target);
-              s.controls.update();
+              frameView(s, 'glide');
             },
           },
           {
@@ -3994,8 +4121,8 @@ export function Factory3DView() {
               const s = sceneRef.current;
               if (!s) return;
               const target = s.controls.target.clone();
-              s.camera.position.set(target.x, 15, target.z + 0.001);
-              s.controls.update();
+              s.userMovedCamera = true;
+              moveCamera(s, new THREE.Vector3(target.x, s.camera.position.distanceTo(target), target.z + 0.01), target, 0.8);
             },
           },
           {
@@ -4010,30 +4137,8 @@ export function Factory3DView() {
               const s = sceneRef.current;
               if (!s) return;
               const target = s.controls.target.clone();
-              s.camera.position.set(target.x, target.y + 2, target.z + 15);
-              s.controls.update();
-            },
-          },
-          {
-            label: t('Reset'),
-            icon: (
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M2 8a6 6 0 1 1 1.5 3.96" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-                <path d="M2 12V8h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            ),
-            action: () => {
-              const s = sceneRef.current;
-              if (!s) return;
-              if (s.layoutInfo && s.layoutInfo.nodes.length > 0) {
-                const f = frameLayout(s.layoutInfo, s.camera.fov);
-                s.camera.position.copy(f.position);
-                s.controls.target.copy(f.target);
-              } else {
-                s.camera.position.set(6, 10, 6);
-                s.controls.target.set(0, 0, 0);
-              }
-              s.controls.update();
+              s.userMovedCamera = true;
+              moveCamera(s, new THREE.Vector3(target.x, target.y + 2, target.z + s.camera.position.distanceTo(target)), target, 0.8);
             },
           },
           {
@@ -4062,7 +4167,10 @@ export function Factory3DView() {
             ),
             action: () => setErgonomics(v => !v),
           },
-        ] as { label: string; icon: React.ReactNode; action: () => void; active?: boolean }[]).map(btn => (
+        ] as { label: string; icon: React.ReactNode; action: () => void; active?: boolean }[])
+          // Phones: just Fit All (the others need a mouse to be useful)
+          .filter(btn => !isPhone || btn.label === t('Fit All'))
+          .map(btn => (
           <button
             key={btn.label}
             title={btn.label}

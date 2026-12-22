@@ -286,6 +286,10 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 - [Architecture](docs/architecture.md) — System design overview
 - [FAQ](docs/faq.md) — Common questions and troubleshooting
 
+## 3D machine credits
+
+Eight machines in the 3D view are light versions of models by [FabKit](https://fabkit.dev), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They keep that licence; see [src/assets/fabkit](src/assets/fabkit/README.md) for the list and what was changed.
+
 ## License
 
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](LICENSE) file for details.

@@ -310,8 +310,8 @@ export class PythonBridge extends EventEmitter {
   }
 
   // Simulation methods
-  async runSimulation(model: object, options: object): Promise<unknown> {
-    return this.call('run_simulation', { model, options });
+  async runSimulation(model: object, options: object, runId?: string): Promise<unknown> {
+    return this.call('run_simulation', { model, options, run_id: runId });
   }
 
   async validateModel(model: object): Promise<unknown> {

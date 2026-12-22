@@ -5,6 +5,8 @@ import { StatusBar } from './StatusBar';
 import { RibbonSlotProvider } from './Ribbon';
 import { ToastContainer } from '../common/Toast';
 import { useAppStore } from '../../stores/appStore';
+import { useIsPhone } from '../../hooks/useIsPhone';
+import { PhoneShell } from './PhoneShell';
 
 // Routes that need to fill the full available space with no padding/scroll
 const FULL_PAGE_ROUTES = ['/builder'];
@@ -21,6 +23,11 @@ export function Layout({ children }: LayoutProps) {
   // Each page starts at the top (the shared <main> otherwise keeps the
   // previous page's scroll offset).
   React.useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [location.pathname]);
+  const isPhone = useIsPhone();
+
+  if (isPhone && !isAnimationFullscreen) {
+    return <RibbonSlotProvider><PhoneShell>{children}</PhoneShell></RibbonSlotProvider>;
+  }
 
   if (isAnimationFullscreen) {
     return (
