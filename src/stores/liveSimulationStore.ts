@@ -124,7 +124,7 @@ export interface LiveSimulationState {
   reset: () => void;
 }
 
-const MAX_RECENT_EVENTS = 80;
+const MAX_RECENT_EVENTS = 300;
 
 const initialState = {
   stationStates: {} as Record<string, string>,

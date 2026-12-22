@@ -34,6 +34,10 @@ export function buildStateTimeline(
   const animationEventTypes = new Set([
     'state_change', 'buffer_put', 'buffer_get', 'processing_start',
     'processing_complete', 'source_generate', 'sink_exit',
+    // Where parts pass through the other elements
+    'conveyor_transit', 'inspection_passed', 'inspection_failed', 'splitter_route', 'merge_pass',
+    'assembly_complete', 'match_release', 'disassembly_complete', 'palletize_complete', 'depalletize_complete',
+    'agv_transit_complete', 'crane_cycle', 'forklift_cycle', 'scrap',
   ]);
 
   // Events should already be sorted by time, but ensure it
