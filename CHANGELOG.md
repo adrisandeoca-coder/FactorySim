@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Self-contained Windows Python** bundled in the installer (`scripts/prepare-python-runtime.py`) — end users no longer need Python installed.
 - **Self-contained Python on macOS and Linux too** — the Mac (Apple Silicon) and Linux installers now bundle a relocatable CPython (python-build-standalone) with the same pinned packages, so no installer needs Python on the user's computer.
 - **Installer smoke test** (`scripts/smoke-test-runtime.py`) — starts the bundled engine exactly as the app does and runs the Simple Flow Line template; the Release workflow runs it on every installer before publishing.
+- **3D animation checked on all 31 examples** — every example was run while measuring where objects touch.
+  - Parts follow the conveyor they really used (they always took the first one) and queue behind each other instead of sliding through each other.
+  - Parts now also move through palletizers, assemblies, inspections, splitters, merges and conveyors; the replay used to drop those events.
+  - Conveyors go around machines and other conveyors, and share their last stretch where they join.
+  - Forklifts, AGVs and people drive around the machines and back again instead of straight through them. Warehouse trucks have their own parking and dock places.
+  - Large machines keep their distance, welders work through an opening in the screen, and the floor reaches past the longest lines.
 - **Share link** — turns any model into a link that opens in a browser. The whole model is inside the link, so nothing is uploaded. Links are checked when opened, and node scripts are left out.
 - **Examples on Run & Results** — all ready-made lines open from the ribbon, and on phones from the top bar (phones could only see the Flow Line). `?example=u-cell` links straight to one.
 - **The browser app remembers your model** — a refresh or a later visit carries on where you stopped, and opening someone's link first saves your own edited model under File, Open.

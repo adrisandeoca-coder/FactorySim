@@ -9,12 +9,15 @@ import { MODEL_BUILDERS } from './machines/MachineRegistry';
 import { getLibraryBuilders } from './model-library/ModelLibraryRegistry';
 import { setStatusLampState } from './shared/helpers';
 import { M } from './shared/materials';
-import { productColorNum, PRODUCT_PALETTE, type ProductRef } from '../../../utils/productColors';
-import { StationWorker, Walker, type HumanState } from './shared/HumanBehaviour';
+import { PRODUCT_PALETTE } from '../../../utils/productColors';
+import { StationWorker, type HumanState } from './shared/HumanBehaviour';
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
 import { FABKIT_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
+import { PartAnimator, type CarrierKind, type Lane } from './shared/PartAnimator';
+import { pathLength, samplePolyline } from './shared/Polyline';
+import { floorRoute, corners, pathIsClear, rectOf, separate, type Rect, type Stop } from './shared/FloorRoute';
 import { useIsPhone, isPhoneNow } from '../../../hooks/useIsPhone';
 import { buildSurroundings, frameLayout, layoutExtent, SURROUNDINGS_SHARED_MATS, type LayoutInfo } from './shared/Surroundings';
 import { buildRackWarehouse, rackLayoutOf, rackEquipmentOf, initialMoves, type RackWarehouse } from './shared/RackWarehouse';
@@ -419,27 +422,10 @@ function _createPathSegment(
   return g;
 }
 
-/** Create a Manhattan (L-shaped) floor path: horizontal then perpendicular segments */
-function createFloorPath(
-  start: THREE.Vector3,
-  end: THREE.Vector3,
-  isForklift: boolean,
-): THREE.Group {
+/** Marked floor route through all the given points */
+function createFloorPath(path: THREE.Vector3[], isForklift: boolean): THREE.Group {
   const g = new THREE.Group();
-  const dx = Math.abs(end.x - start.x);
-  const dz = Math.abs(end.z - start.z);
-
-  // If nearly aligned, single straight segment
-  if (dx < 0.1 || dz < 0.1) {
-    g.add(_createPathSegment(start, end, isForklift));
-    return g;
-  }
-
-  // L-shaped: go along X first, then Z
-  const corner = new THREE.Vector3(end.x, 0, start.z);
-  g.add(_createPathSegment(start, corner, isForklift));
-  g.add(_createPathSegment(corner, end, isForklift));
-
+  for (let i = 1; i < path.length; i++) g.add(_createPathSegment(path[i - 1], path[i], isForklift));
   return g;
 }
 
@@ -500,6 +486,8 @@ export interface RouteOptions {
   /** If set, the only face the route may leave / enter by (buffers, line ends). */
   srcFace?: Face;
   tgtFace?: Face;
+  /** Where to step sideways: conveyors that split or join do it on the same line. */
+  jog?: 'source' | 'target';
 }
 
 /**
@@ -517,6 +505,10 @@ export function routeConveyor(src: THREE.Vector3, tgt: THREE.Vector3, sh: HalfEx
   const sx = Math.sign(dx) || 1, sz = Math.sign(dz) || 1;
   const MIN = 0.35 + CONV_W / 2; // shortest run past a machine edge before a corner
   const V = (x: number, z: number) => new THREE.Vector3(x, 0, z);
+  const step = (a: number, b: number) => {
+    const mid = (a + b) / 2, far = Math.sign(b - a) * Math.min(MIN, Math.abs(b - a) / 2);
+    return opt.jog === 'source' ? a + far : opt.jog === 'target' ? b - far : mid;
+  };
   type Cand = { path: THREE.Vector3[]; srcFace: Face; tgtFace: Face; ok: boolean };
   const cands: Cand[] = [];
 
@@ -534,7 +526,7 @@ export function routeConveyor(src: THREE.Vector3, tgt: THREE.Vector3, sh: HalfEx
   }
   // Z along X: out the X face, jog in Z at the midpoint, in the X face
   {
-    const x0 = S.x + sx * sh.x, x1 = T.x - sx * th.x, mx = (x0 + x1) / 2;
+    const x0 = S.x + sx * sh.x, x1 = T.x - sx * th.x, mx = step(x0, x1);
     // Small offsets: one straight run at the mean line, still inside both faces
     const straight = Math.abs(dz) < Math.min(sh.z, th.z) * 0.6;
     const zm = (S.z + T.z) / 2;
@@ -544,7 +536,7 @@ export function routeConveyor(src: THREE.Vector3, tgt: THREE.Vector3, sh: HalfEx
   }
   // Z along Z
   {
-    const z0 = S.z + sz * sh.z, z1 = T.z - sz * th.z, mz = (z0 + z1) / 2;
+    const z0 = S.z + sz * sh.z, z1 = T.z - sz * th.z, mz = step(z0, z1);
     const straight = Math.abs(dx) < Math.min(sh.x, th.x) * 0.6;
     const xm = (S.x + T.x) / 2;
     cands.push({ path: straight ? [V(xm, z0), V(xm, z1)] : [V(S.x, z0), V(S.x, mz), V(T.x, mz), V(T.x, z1)],
@@ -564,28 +556,6 @@ export function routeConveyor(src: THREE.Vector3, tgt: THREE.Vector3, sh: HalfEx
     if (cost < bestCost) { bestCost = cost; best = c; }
   }
   return best!;
-}
-
-export function pathLength(path: THREE.Vector3[]): number {
-  let d = 0;
-  for (let i = 1; i < path.length; i++) d += path[i - 1].distanceTo(path[i]);
-  return d;
-}
-
-/** Point and heading at fraction t (0..1) along a polyline. */
-export function samplePolyline(path: THREE.Vector3[], total: number, t: number, out: THREE.Vector3): number {
-  let d = Math.max(0, Math.min(1, t)) * total;
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i];
-    const seg = a.distanceTo(b);
-    if (d <= seg || i === path.length - 1) {
-      out.lerpVectors(a, b, seg > 0 ? Math.min(1, d / seg) : 0);
-      return Math.atan2(b.x - a.x, b.z - a.z);
-    }
-    d -= seg;
-  }
-  out.copy(path[path.length - 1]);
-  return 0;
 }
 
 /** One straight roller-conveyor section from a to b (local helper). */
@@ -676,6 +646,31 @@ function addTransferUnit(parent: THREE.Group, c: THREE.Vector3) {
   }
 }
 
+/** Floor area of a conveyor */
+const beltRects = (p: THREE.Vector3[]): Rect[] => p.slice(1).map((b, i) => ({
+  x0: Math.min(p[i].x, b.x) - CONV_W / 2, x1: Math.max(p[i].x, b.x) + CONV_W / 2,
+  z0: Math.min(p[i].z, b.z) - CONV_W / 2, z1: Math.max(p[i].z, b.z) + CONV_W / 2,
+}));
+
+/** The parts of the run a→b that no earlier conveyor already covers. */
+function newStretches(a: THREE.Vector3, b: THREE.Vector3, drawn: [THREE.Vector3, THREE.Vector3][]): [THREE.Vector3, THREE.Vector3][] {
+  const len = a.distanceTo(b);
+  if (len < 0.05) return [];
+  const dir = new THREE.Vector3().subVectors(b, a).divideScalar(len);
+  const side = CONV_W / 2 + 0.02;
+  let open: [number, number][] = [[0, len]];
+  for (const [p, q] of drawn) {
+    const u0 = (p.x - a.x) * dir.x + (p.z - a.z) * dir.z, u1 = (q.x - a.x) * dir.x + (q.z - a.z) * dir.z;
+    const v0 = Math.abs((p.x - a.x) * dir.z - (p.z - a.z) * dir.x), v1 = Math.abs((q.x - a.x) * dir.z - (q.z - a.z) * dir.x);
+    let lo = Math.min(u0, u1), hi = Math.max(u0, u1);
+    if (v0 < 0.05 && v1 < 0.05) { if (p.equals(q)) { lo -= side; hi += side; } } // same line
+    else if (hi - lo < 0.05 && (p.x - a.x) * dir.z - (p.z - a.z) * dir.x < side !== ((q.x - a.x) * dir.z - (q.z - a.z) * dir.x < -side)) { lo -= side; hi += side; } // crosses it
+    else continue;
+    open = open.flatMap(([s, e]): [number, number][] => (hi <= s || lo >= e ? [[s, e]] : [[s, Math.max(s, lo)], [Math.min(e, hi), e]]));
+  }
+  return open.filter(([s, e]) => e - s > 0.12).map(([s, e]) => [a.clone().addScaledVector(dir, s), a.clone().addScaledVector(dir, e)]);
+}
+
 /**
  * Roller conveyor along an orthogonal route (see routeConveyor): straight
  * sections joined by transfer units. The bed plate is shared by all sections
@@ -686,6 +681,7 @@ function createConveyorConnection(
   flowRate: number = 0,
   maxFlowRate: number = 1,
   guards = false,
+  drawn: [THREE.Vector3, THREE.Vector3][] = [],
 ): ConnectionGroup {
   const g = new THREE.Group() as ConnectionGroup;
   const flowFactor = maxFlowRate > 0 ? flowRate / maxFlowRate : 0;
@@ -697,9 +693,14 @@ function createConveyorConnection(
     // Stop short of corner transfer units
     if (i > 1) a.addScaledVector(dir, half);
     if (i < path.length - 1) b.addScaledVector(dir, -half);
-    addConveyorRun(g, a, b, bedMat, guards);
+    // Conveyors that join share their last stretch: build it once
+    for (const [p, q] of newStretches(a, b, drawn)) addConveyorRun(g, p, q, bedMat, guards);
   }
-  for (let i = 1; i < path.length - 1; i++) addTransferUnit(g, path[i]);
+  for (let i = 1; i < path.length - 1; i++) {
+    if (!drawn.some(([p, q]) => p.equals(q) && p.distanceTo(path[i]) < 0.05)) addTransferUnit(g, path[i]);
+    drawn.push([path[i], path[i]]);
+  }
+  for (let i = 1; i < path.length; i++) drawn.push([path[i - 1], path[i]]);
 
   // Flow-direction arrow above the middle of the longest section
   const total = pathLength(path);
@@ -820,7 +821,7 @@ function addSafetyFence(group: THREE.Group, openings: THREE.Vector3[] = []) {
       if (off < 0.9 / sc && along > 0 && along < len) gaps.push(along);
     }
     // Personnel gate on the aisle side (+Z) if it has no conveyor gap
-    if (si === 2 && gaps.length === 0) gaps.push(len * 0.75);
+    if (si === 2 && gaps.length === 0) gaps.push(len * (robotKind === 'weld' ? 0.5 : 0.75));
     gaps.sort((a, b) => a - b);
     let t = 0;
     const pt = (u: number): [number, number] => alongX ? [x1 + dir * u, z1] : [x1, z1 + dir * u];
@@ -1074,1015 +1075,27 @@ function getNodeBuilder(type: string, name: string, libraryModelId?: string): ()
   return MODEL_BUILDERS[type] || MODEL_BUILDERS['station'];
 }
 
-// ── Simulation Animation System ──────────────────────────────────────────────
-
-const PRODUCT_Y = 0.5;
-const TRAVEL_SPEED = 3.5;
-const MAX_PRODUCTS = 60;
-const CONVEYOR_SPEED = 1.2; // m/s on screen (replay time is compressed)
-const DOOR_OFFSET = 0.85;   // Stop this far from station center (station front)
-const IDLE_OFFSET = 1.2;    // How far to the side for operator idle position
-const LOADING_TIME = 0.6;   // Seconds for door-open / product-load animation
-const DEPOSIT_TIME = 0.4;   // Seconds for product deposit at buffers/non-processing nodes
+// ── Station state lamps ─────────────────────────────────────────────────────
 
 const STATE_COLORS: Record<string, number> = {
   idle: 0x94a3b8, processing: 0x22c55e, blocked: 0xef4444,
   starved: 0xf59e0b, failed: 0xb91c1c, off_shift: 0x475569, setup: 0x8b5cf6,
 };
 
-type AnimPhase = 'travel' | 'loading' | 'idle_walk' | 'waiting' | 'depositing';
-
-interface AnimProduct {
-  mesh: THREE.Group;          // transport group (operator/forklift + product)
-  waypoints: THREE.Vector3[]; // Manhattan path waypoints (2 or 3 points)
-  totalDist: number;
-  progress: number;           // 0→1 along total path
-  speed: number;
-  alive: boolean;
-  processingAt: string | null;
-  processDuration: number;
-  isPallet: boolean;
-  // Operator behavior phases at stations
-  phase: AnimPhase;
-  phaseTimer: number;
-  idleWaypoints?: THREE.Vector3[];   // path from door to idle spot
-  idleTotalDist?: number;
-  idleProgress?: number;
-  doorMesh?: THREE.Mesh;             // animated sliding door panel
-  kpiScreen?: THREE.Group;           // KPI screen at idle spot
-  stationCenter?: THREE.Vector3;     // original station center position
-  approachDir?: THREE.Vector3;       // unit vector: approach direction to station
-  onConveyor?: boolean;              // carton riding a conveyor route
-}
-
-class SimulationAnimator {
-  private scene: THREE.Scene;
-  private products: AnimProduct[] = [];
-  private processedEvents = new Set<string>();
-  private conveyorRoutes = new Map<string, THREE.Vector3[]>();
-
-  /** Conveyor routes keyed `${sourceId}->${targetId}` (same polylines as the drawn conveyors). */
-  setConveyorRoutes(routes: Map<string, THREE.Vector3[]>) {
-    this.conveyorRoutes = routes;
-  }
-
-  /** A carton that rides the conveyor between two machines, then enters the target. */
-  private spawnOnConveyor(route: THREE.Vector3[], productType: string, processingAt?: string, processDuration?: number): AnimProduct | null {
-    const totalDist = pathLength(route);
-    if (totalDist < 0.05) return null;
-    const color = this.getColor(productType);
-    const g = new THREE.Group();
-    // Plastic tote in the product's colour (colour = product type), darker rim
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.4, 0.24, 0.32),
-      new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0 }),
-    );
-    body.position.y = CONV_TOP + 0.12;
-    body.castShadow = true;
-    body.name = 'product';
-    g.add(body);
-    const rimColor = new THREE.Color(color).multiplyScalar(0.7);
-    const rim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.03, 0.34),
-      new THREE.MeshStandardMaterial({ color: rimColor, roughness: 0.6 }),
-    );
-    rim.position.y = CONV_TOP + 0.235;
-    g.add(rim);
-    g.position.copy(route[0]);
-    this.scene.add(g);
-    const p: AnimProduct = {
-      mesh: g, waypoints: route, totalDist, progress: 0,
-      speed: CONVEYOR_SPEED / totalDist, alive: true,
-      processingAt: processingAt || null, processDuration: processDuration || 0,
-      isPallet: false, phase: 'travel', phaseTimer: 0, onConveyor: true,
-    };
-    this.products.push(p);
-    return p;
-  }
-  private nodePositions = new Map<string, THREE.Vector3>();
-  private nodeTypes = new Map<string, string>();     // id → node type
-  private nameToId = new Map<string, string>();
-  private edgeIncoming = new Map<string, string[]>();
-  private edgeOutgoing = new Map<string, string[]>();
-  private partGeos = {
-    raw: new THREE.BoxGeometry(0.10, 0.08, 0.10),
-    inProcess: new THREE.BoxGeometry(0.12, 0.09, 0.12),
-    finished: new THREE.BoxGeometry(0.10, 0.08, 0.10),
-    fallback: new THREE.BoxGeometry(0.11, 0.09, 0.11),
-  };
-
-  constructor(scene: THREE.Scene) {
-    this.scene = scene;
-  }
-
-  /** Check if a node (by id) involves palletized material */
-  private isPalletNode(nodeId: string): boolean {
-    const t = this.nodeTypes.get(nodeId) || '';
-    return t === 'palletize' || t === 'depalletize' || t === 'palletconveyor';
-  }
-
-  /** Check if a node is an AGV */
-  private isAGVNode(nodeId: string): boolean {
-    return (this.nodeTypes.get(nodeId) || '') === 'agv';
-  }
-
-  /** Check if a node is a humanoid */
-  private isHumanoidNode(nodeId: string): boolean {
-    return (this.nodeTypes.get(nodeId) || '') === 'humanoid';
-  }
-
-  /** Check if an edge involves palletized material or AGV transport */
-  private isEdgePalletized(sourceId: string, targetId: string): boolean {
-    const mode = this.edgeTransport.get(`${sourceId}->${targetId}`);
-    if (mode === 'forklift' || mode === 'agv') return true;
-    if (mode === 'manual' || mode === 'conveyor') return false;
-    return this.isPalletNode(sourceId) || this.isPalletNode(targetId) ||
-           this.isAGVNode(sourceId) || this.isAGVNode(targetId);
-  }
-
-  /** Determine transport type for an edge */
-  private getTransportType(sourceId: string, targetId: string): 'operator' | 'forklift' | 'agv' | 'humanoid' {
-    const mode = this.edgeTransport.get(`${sourceId}->${targetId}`);
-    if (mode === 'forklift') return 'forklift';
-    if (mode === 'agv') return 'agv';
-    if (mode === 'manual' || mode === 'conveyor') return 'operator';
-    if (this.isAGVNode(sourceId) || this.isAGVNode(targetId)) return 'agv';
-    if (this.isPalletNode(sourceId) || this.isPalletNode(targetId)) return 'forklift';
-    if (this.isHumanoidNode(sourceId) || this.isHumanoidNode(targetId)) return 'humanoid';
-    return 'operator';
-  }
-
-  private modelProducts: ProductRef[] = [];
-  /** Explicit transport per edge (connection.transport), when not automatic. */
-  private edgeTransport = new Map<string, string>();
-
-  updateTopology(model: { stations: any[]; buffers: any[]; extraNodes: any[]; connections: any[]; products?: ProductRef[] }) {
-    this.modelProducts = model.products ?? [];
-    this.nodePositions.clear();
-    this.nameToId.clear();
-    this.nodeTypes.clear();
-    this.edgeIncoming.clear();
-    this.edgeOutgoing.clear();
-
-    for (const s of model.stations) {
-      this.nodePositions.set(s.id, new THREE.Vector3(s.position.x * SCALE, PRODUCT_Y, s.position.y * SCALE));
-      this.nameToId.set(s.name, s.id);
-      this.nodeTypes.set(s.id, s.type || 'station');
-    }
-    for (const b of model.buffers) {
-      this.nodePositions.set(b.id, new THREE.Vector3(b.position.x * SCALE, PRODUCT_Y, b.position.y * SCALE));
-      this.nameToId.set(b.name, b.id);
-      this.nodeTypes.set(b.id, b.type || 'buffer');
-    }
-    for (const e of model.extraNodes) {
-      this.nodePositions.set(e.id, new THREE.Vector3(e.position.x * SCALE, PRODUCT_Y, e.position.y * SCALE));
-      this.nameToId.set(e.data?.name || e.type, e.id);
-      this.nodeTypes.set(e.id, e.type || 'extra');
-    }
-    this.edgeTransport.clear();
-    for (const c of model.connections) {
-      if (c.transport && c.transport !== 'auto') this.edgeTransport.set(`${c.source}->${c.target}`, c.transport);
-      if (!this.edgeIncoming.has(c.target)) this.edgeIncoming.set(c.target, []);
-      this.edgeIncoming.get(c.target)!.push(c.source);
-      if (!this.edgeOutgoing.has(c.source)) this.edgeOutgoing.set(c.source, []);
-      this.edgeOutgoing.get(c.source)!.push(c.target);
-    }
-  }
-
-  /** Sync product animation positions with spread-adjusted 3D coordinates */
-  syncPositions(positions: Map<string, { x: number; z: number }>) {
-    for (const [id, pos] of positions) {
-      const existing = this.nodePositions.get(id);
-      if (existing) {
-        existing.x = pos.x;
-        existing.z = pos.z;
-      }
-    }
-  }
-
-  private getColor(productType: string): number {
-    // Same palette and order as the replay legend (utils/productColors)
-    return productColorNum(productType, this.modelProducts);
-  }
-
-  /** Helper: create mesh, position it, add to group */
-  private static _m(g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, name?: string): THREE.Mesh {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-    if (name) m.name = name;
-    g.add(m);
-    return m;
-  }
-
-  /** Operator carrying a product: articulated person (HumanRig) with the box in both hands. */
-  private buildOperatorTransport(color: number): THREE.Group {
-    const g = new THREE.Group();
-    const rig = new HumanRig(lookFor(this.walkerSeq++));
-    rig.carried.material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
-    g.add(rig.group);
-    g.userData.walker = new Walker(rig);
-    return g;
-  }
-  private walkerSeq = 0;
-
-
-  /** Build a forklift carrying a pallet with product boxes */
-  private buildForkliftTransport(color: number): THREE.Group {
-    const g = new THREE.Group();
-    const add = SimulationAnimator._m;
-
-    const body = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, metalness: 0.3 });
-    const whl = M.rubber;
-    const chr = M.chrome;
-    const pal = M.pallet;
-
-    // Wheels (4)
-    for (const [wx, wz] of [[-0.15, -0.12], [0.15, -0.12], [-0.12, 0.18], [0.12, 0.18]] as [number, number][]) {
-      add(g, new THREE.CylinderGeometry(0.06, 0.06, 0.04, 12), whl, wx, 0.06, wz, 0, 0, Math.PI / 2);
-    }
-    // Body/chassis
-    add(g, new THREE.BoxGeometry(0.32, 0.14, 0.36), body, 0, 0.18, 0);
-    // Counterweight
-    add(g, new THREE.BoxGeometry(0.28, 0.18, 0.10), body, 0, 0.24, -0.18);
-    // Mast uprights
-    add(g, new THREE.BoxGeometry(0.03, 0.55, 0.03), chr, -0.11, 0.45, 0.20);
-    add(g, new THREE.BoxGeometry(0.03, 0.55, 0.03), chr, 0.11, 0.45, 0.20);
-    // Mast crossbar
-    add(g, new THREE.BoxGeometry(0.25, 0.03, 0.03), chr, 0, 0.65, 0.20);
-    // Forks
-    add(g, new THREE.BoxGeometry(0.05, 0.025, 0.30), chr, -0.07, 0.18, 0.33);
-    add(g, new THREE.BoxGeometry(0.05, 0.025, 0.30), chr, 0.07, 0.18, 0.33);
-    // Overhead guard
-    add(g, new THREE.BoxGeometry(0.34, 0.015, 0.30), body, 0, 0.72, 0);
-    // Guard posts
-    for (const [px, pz] of [[-0.16, -0.14], [0.16, -0.14], [-0.16, 0.14], [0.16, 0.14]] as [number, number][]) {
-      add(g, new THREE.CylinderGeometry(0.015, 0.015, 0.40, 6), body, px, 0.53, pz);
-    }
-    // Seat
-    add(g, new THREE.BoxGeometry(0.14, 0.06, 0.12), M.rubber, 0, 0.30, -0.04);
-    add(g, new THREE.BoxGeometry(0.14, 0.14, 0.02), M.rubber, 0, 0.38, -0.10);
-    // Steering wheel + column
-    add(g, new THREE.TorusGeometry(0.04, 0.008, 8, 16), M.darkChrome, 0, 0.42, 0.06, -0.4);
-    add(g, new THREE.CylinderGeometry(0.008, 0.008, 0.10, 6), M.darkChrome, 0, 0.38, 0.04, -0.4);
-
-    // Seated operator
-    add(g, new THREE.BoxGeometry(0.06, 0.06, 0.14), M.fabric, -0.04, 0.33, 0.03);
-    add(g, new THREE.BoxGeometry(0.06, 0.06, 0.14), M.fabric, 0.04, 0.33, 0.03);
-    add(g, new THREE.BoxGeometry(0.12, 0.16, 0.08), M.vest, 0, 0.45, -0.05);
-    add(g, new THREE.SphereGeometry(0.05, 10, 10), M.skin, 0, 0.58, -0.05);
-    add(g, new THREE.CylinderGeometry(0.06, 0.06, 0.01, 12), M.safety, 0, 0.62, -0.05);
-    add(g, new THREE.CylinderGeometry(0.05, 0.055, 0.04, 12), M.safety, 0, 0.65, -0.05);
-
-    // Pallet on forks — boards
-    for (let i = 0; i < 3; i++) {
-      add(g, new THREE.BoxGeometry(0.06, 0.015, 0.22), pal, -0.07 + i * 0.07, 0.20, 0.35);
-    }
-    // Pallet stringers
-    add(g, new THREE.BoxGeometry(0.20, 0.04, 0.04), pal, 0, 0.22, 0.28);
-    add(g, new THREE.BoxGeometry(0.20, 0.04, 0.04), pal, 0, 0.22, 0.42);
-
-    // Boxes on pallet
-    const pm = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.1, emissive: color, emissiveIntensity: 0.12 });
-    for (const [bx, bz] of [[-0.05, 0.30], [0.05, 0.30], [-0.05, 0.40], [0.05, 0.40]] as [number, number][]) {
-      add(g, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, bx, 0.28, bz);
-    }
-    add(g, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, -0.03, 0.35, 0.35);
-    add(g, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, 0.03, 0.35, 0.35);
-
-    // Scale up — forklifts should be significantly larger than operators
-    g.scale.setScalar(2.2);
-
-    return g;
-  }
-
-  /** Build an AGV transport — low-profile robot carrying a product */
-  private buildAGVTransport(color: number): THREE.Group {
-    const g = new THREE.Group();
-    const add = SimulationAnimator._m;
-
-    const agvBody = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.4, metalness: 0.5 });
-    const agvAccent = new THREE.MeshStandardMaterial({ color: 0x00aaff, roughness: 0.3, metalness: 0.3, emissive: 0x003366, emissiveIntensity: 0.4 });
-    const ledGlow = new THREE.MeshStandardMaterial({ color: 0x00ccff, roughness: 0.3, metalness: 0, emissive: 0x0088ff, emissiveIntensity: 1.0 });
-    const bumper = new THREE.MeshStandardMaterial({ color: 0xff6600, roughness: 0.7, metalness: 0 });
-
-    // Chassis
-    add(g, new THREE.BoxGeometry(0.50, 0.06, 0.36), agvBody, 0, 0.08, 0);
-    // Top plate
-    add(g, new THREE.BoxGeometry(0.46, 0.015, 0.32), M.darkChrome, 0, 0.12, 0);
-    // Bumper strips
-    add(g, new THREE.BoxGeometry(0.52, 0.025, 0.015), bumper, 0, 0.07, 0.19);
-    add(g, new THREE.BoxGeometry(0.52, 0.025, 0.015), bumper, 0, 0.07, -0.19);
-    // Wheels (4)
-    for (const [wx, wz] of [[-0.22, 0.12], [0.22, 0.12], [-0.22, -0.12], [0.22, -0.12]] as [number, number][]) {
-      add(g, new THREE.CylinderGeometry(0.04, 0.04, 0.025, 10), M.rubber, wx, 0.04, wz, 0, 0, Math.PI / 2);
-    }
-    // LiDAR dome
-    add(g, new THREE.CylinderGeometry(0.04, 0.04, 0.02, 12), M.bodyDark, 0, 0.14, 0);
-    add(g, new THREE.SphereGeometry(0.035, 12, 12), new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.2, metalness: 0.6, transparent: true, opacity: 0.7 }), 0, 0.16, 0);
-    add(g, new THREE.CylinderGeometry(0.038, 0.038, 0.006, 12), agvAccent, 0, 0.15, 0);
-    // Front sensors
-    add(g, new THREE.SphereGeometry(0.01, 8, 8), new THREE.MeshStandardMaterial({ color: 0x00ff66, roughness: 0.3, metalness: 0.1, emissive: 0x00ff44, emissiveIntensity: 1.5 }), -0.10, 0.07, 0.19);
-    add(g, new THREE.SphereGeometry(0.01, 8, 8), new THREE.MeshStandardMaterial({ color: 0x00ff66, roughness: 0.3, metalness: 0.1, emissive: 0x00ff44, emissiveIntensity: 1.5 }), 0.10, 0.07, 0.19);
-    // LED strips (sides)
-    add(g, new THREE.BoxGeometry(0.42, 0.006, 0.008), ledGlow, 0, 0.11, 0.17);
-    add(g, new THREE.BoxGeometry(0.42, 0.006, 0.008), ledGlow, 0, 0.11, -0.17);
-    // Product on top
-    const pm = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.1, emissive: color, emissiveIntensity: 0.12 });
-    add(g, new THREE.BoxGeometry(0.14, 0.10, 0.10), pm, 0, 0.18, 0, 0, 0, 0, 'product');
-
-    // Name wheels for rotation animation
-    const wheelFL = g.children.find((_, i) => i === 4) as THREE.Mesh;
-    if (wheelFL) wheelFL.name = 'agvWheel';
-
-    g.scale.setScalar(1.8);
-    return g;
-  }
-
-  /** Build humanoid transport — robot figure carrying a product */
-  private buildHumanoidTransport(color: number): THREE.Group {
-    const g = new THREE.Group();
-    const add = SimulationAnimator._m;
-
-    const body = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.3, metalness: 0.5 });
-    const joint = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.3, metalness: 0.7 });
-    const led = new THREE.MeshStandardMaterial({ color: 0x00aaff, roughness: 0.3, metalness: 0, emissive: 0x0066ff, emissiveIntensity: 1.2 });
-    const visorMat = new THREE.MeshStandardMaterial({ color: 0x112244, roughness: 0.1, metalness: 0.8, emissive: 0x0044aa, emissiveIntensity: 0.6 });
-
-    // Feet
-    add(g, new THREE.BoxGeometry(0.07, 0.03, 0.12), joint, -0.06, 0.015, 0.01);
-    add(g, new THREE.BoxGeometry(0.07, 0.03, 0.12), joint, 0.06, 0.015, 0.01);
-    // Legs (named for walk animation)
-    add(g, new THREE.CylinderGeometry(0.032, 0.028, 0.30, 8), body, -0.06, 0.20, 0, 0, 0, 0, 'legL');
-    add(g, new THREE.CylinderGeometry(0.032, 0.028, 0.30, 8), body, 0.06, 0.20, 0, 0, 0, 0, 'legR');
-    // Knee LEDs
-    add(g, new THREE.CylinderGeometry(0.034, 0.034, 0.006, 8), led, -0.06, 0.24, 0);
-    add(g, new THREE.CylinderGeometry(0.034, 0.034, 0.006, 8), led, 0.06, 0.24, 0);
-    // Hip
-    add(g, new THREE.BoxGeometry(0.20, 0.05, 0.08), body, 0, 0.38, 0);
-    // Torso
-    add(g, new THREE.BoxGeometry(0.18, 0.22, 0.09), body, 0, 0.52, 0);
-    // Chest LED
-    add(g, new THREE.CylinderGeometry(0.02, 0.02, 0.008, 10), led, 0, 0.55, 0.05);
-    // Shoulders
-    add(g, new THREE.BoxGeometry(0.22, 0.035, 0.09), body, 0, 0.65, 0);
-    // Arms angled forward to carry
-    add(g, new THREE.CylinderGeometry(0.025, 0.022, 0.16, 8), body, -0.13, 0.56, 0.03, 0.35);
-    add(g, new THREE.BoxGeometry(0.04, 0.12, 0.04), body, -0.13, 0.44, 0.12, 0.6);
-    add(g, new THREE.CylinderGeometry(0.025, 0.022, 0.16, 8), body, 0.13, 0.56, 0.03, 0.35);
-    add(g, new THREE.BoxGeometry(0.04, 0.12, 0.04), body, 0.13, 0.44, 0.12, 0.6);
-    // Hands
-    add(g, new THREE.BoxGeometry(0.03, 0.04, 0.025), joint, -0.13, 0.37, 0.20);
-    add(g, new THREE.BoxGeometry(0.03, 0.04, 0.025), joint, 0.13, 0.37, 0.20);
-    // Neck
-    add(g, new THREE.CylinderGeometry(0.025, 0.03, 0.04, 8), joint, 0, 0.69, 0);
-    // Head
-    add(g, new THREE.BoxGeometry(0.10, 0.09, 0.09), body, 0, 0.76, 0);
-    add(g, new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), body, 0, 0.82, 0);
-    // Visor
-    add(g, new THREE.BoxGeometry(0.09, 0.025, 0.008), visorMat, 0, 0.76, 0.048);
-    // Ear sensors
-    add(g, new THREE.CylinderGeometry(0.012, 0.012, 0.015, 6), led, -0.06, 0.76, 0);
-    add(g, new THREE.CylinderGeometry(0.012, 0.012, 0.015, 6), led, 0.06, 0.76, 0);
-    // Backpack
-    add(g, new THREE.BoxGeometry(0.14, 0.10, 0.035), joint, 0, 0.56, -0.065);
-
-    // Product held in hands
-    const pm = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.1, emissive: color, emissiveIntensity: 0.12 });
-    add(g, new THREE.BoxGeometry(0.14, 0.10, 0.10), pm, 0, 0.38, 0.20, 0, 0, 0, 'product');
-
-    return g;
-  }
-
-  /** Build Manhattan (L-shaped) waypoints: move along X first, then Z */
-  private buildManhattanPath(src: THREE.Vector3, tgt: THREE.Vector3): THREE.Vector3[] {
-    const start = new THREE.Vector3(src.x, 0, src.z);
-    const end = new THREE.Vector3(tgt.x, 0, tgt.z);
-    const dx = Math.abs(end.x - start.x);
-    const dz = Math.abs(end.z - start.z);
-
-    // If nearly aligned on one axis, go straight
-    if (dx < 0.1 || dz < 0.1) return [start, end];
-
-    // L-shaped: go along X first, then Z
-    const corner = new THREE.Vector3(end.x, 0, start.z);
-    return [start, corner, end];
-  }
-
-  /** Compute total length of a waypoint path */
-  private pathLength(waypoints: THREE.Vector3[]): number {
-    let total = 0;
-    for (let i = 1; i < waypoints.length; i++) {
-      total += waypoints[i - 1].distanceTo(waypoints[i]);
-    }
-    return total;
-  }
-
-  /** Get position and facing direction at progress t along waypoint path */
-  private samplePath(waypoints: THREE.Vector3[], totalDist: number, t: number): { pos: THREE.Vector3; angle: number } {
-    const d = t * totalDist;
-    let traveled = 0;
-    for (let i = 1; i < waypoints.length; i++) {
-      const segLen = waypoints[i - 1].distanceTo(waypoints[i]);
-      if (traveled + segLen >= d || i === waypoints.length - 1) {
-        const segT = segLen > 0 ? Math.min(1, (d - traveled) / segLen) : 0;
-        const pos = new THREE.Vector3().lerpVectors(waypoints[i - 1], waypoints[i], segT);
-        const dx = waypoints[i].x - waypoints[i - 1].x;
-        const dz = waypoints[i].z - waypoints[i - 1].z;
-        const angle = Math.atan2(dx, dz);
-        return { pos, angle };
-      }
-      traveled += segLen;
-    }
-    const last = waypoints[waypoints.length - 1];
-    return { pos: last.clone(), angle: 0 };
-  }
-
-  /** Get edge offset distance for a node type (how far from center to stop).
-   *  Based on actual 3D model footprints — must clear the geometry. */
-  private getNodeEdgeOffset(nodeId: string): number {
-    const t = this.nodeTypes.get(nodeId) || '';
-    switch (t) {
-      case 'station': case 'inspection': case 'assembly':
-      case 'disassembly': case 'palletize': case 'depalletize':
-        return 0.90;              // ~1.6w × 1.2d machines
-      case 'buffer': case 'matchbuffer':
-        return 0.90;              // 1.6w × 0.6d racks — same width as stations
-      case 'conveyor': case 'palletconveyor':
-        return 0.75;              // ~1.4w long
-      case 'source':
-        return 0.55;              // smaller generator units
-      case 'sink':
-        return 0.70;              // collection bins
-      case 'merge': case 'splitter':
-        return 0.70;              // medium junction boxes
-      default:
-        return 0.75;
-    }
-  }
-
-  private spawn(sourceId: string, targetId: string, productType: string, processingAt?: string, processDuration?: number, srcPosOverride?: THREE.Vector3): AnimProduct | null {
-    const src = srcPosOverride || this.nodePositions.get(sourceId);
-    const tgt = this.nodePositions.get(targetId);
-    if (!src || !tgt || this.products.length >= MAX_PRODUCTS) return null;
-
-    // Direct hand-over: nothing travels between the two elements
-    if (this.edgeTransport.get(`${sourceId}->${targetId}`) === 'direct') return null;
-    const route = this.conveyorRoutes.get(`${sourceId}->${targetId}`);
-    if (route && this.getTransportType(sourceId, targetId) === 'operator') {
-      return this.spawnOnConveyor(route, productType, processingAt, processDuration);
-    }
-
-    const isPallet = this.isEdgePalletized(sourceId, targetId);
-
-    // Enforce user-configurable limits from store
-    const { maxOperators, maxForklifts } = useLiveSimulationStore.getState();
-    const currentOperators = this.products.filter(p => p.alive && !p.isPallet).length;
-    const currentForklifts = this.products.filter(p => p.alive && p.isPallet).length;
-    if (isPallet && currentForklifts >= maxForklifts) return null;
-    if (!isPallet && currentOperators >= maxOperators) return null;
-
-    let effectiveSrc = src;
-    let effectiveTgt = tgt;
-    let stationCenter: THREE.Vector3 | undefined;
-    let approachDir: THREE.Vector3 | undefined;
-    let idleWaypoints: THREE.Vector3[] | undefined;
-    let idleTotalDist: number | undefined;
-
-    // For non-pallet spawns, offset BOTH source and target to node edges
-    // so operators never walk through any equipment
-    // Offset both source and target to node edges — applies to operators AND forklifts
-    {
-      const rawDir = new THREE.Vector3().subVectors(tgt, src);
-      rawDir.y = 0;
-      const dist = rawDir.length();
-      if (dist > 0.01) {
-        const dir = rawDir.clone().normalize();
-        // Forklifts need a larger clearance than operators
-        const clearanceMult = isPallet ? 1.3 : 1.0;
-
-        // Offset source (start from edge of source node)
-        if (!srcPosOverride) {
-          const srcOffset = this.getNodeEdgeOffset(sourceId) * clearanceMult;
-          if (srcOffset < dist * 0.4) {
-            effectiveSrc = src.clone().add(dir.clone().multiplyScalar(srcOffset));
-            effectiveSrc.y = 0;
-          }
-        }
-
-        // Offset target (stop at edge of target node)
-        const tgtOffset = this.getNodeEdgeOffset(targetId) * clearanceMult;
-        if (tgtOffset < dist * 0.4) {
-          effectiveTgt = tgt.clone().sub(dir.clone().multiplyScalar(tgtOffset));
-          effectiveTgt.y = 0;
-        }
-
-        // Compute idle walk path (KPI screen for operators, parking for forklifts)
-        if (processingAt) {
-          stationCenter = tgt.clone();
-          approachDir = dir.clone();
-          const perp = new THREE.Vector3(-dir.z, 0, dir.x);
-          const idleDist = isPallet ? IDLE_OFFSET * 1.5 : IDLE_OFFSET; // forklifts park farther
-          const idlePos = effectiveTgt.clone().add(perp.clone().multiplyScalar(idleDist));
-          idleWaypoints = [effectiveTgt.clone(), idlePos];
-          idleTotalDist = idleDist;
-        }
-      }
-    }
-
-    const waypoints = this.buildManhattanPath(effectiveSrc, effectiveTgt);
-    const totalDist = this.pathLength(waypoints);
-    if (totalDist < 0.01) return null;
-
-    const color = this.getColor(productType);
-
-    const transportType = this.getTransportType(sourceId, targetId);
-    let group: THREE.Group;
-    switch (transportType) {
-      case 'agv':
-        group = this.buildAGVTransport(color);
-        break;
-      case 'forklift':
-        group = this.buildForkliftTransport(color);
-        break;
-      case 'humanoid':
-        group = this.buildHumanoidTransport(color);
-        break;
-      default:
-        group = this.buildOperatorTransport(color);
-        break;
-    }
-
-    group.position.copy(waypoints[0]);
-
-    // Face initial direction
-    if (waypoints.length > 1) {
-      const dx = waypoints[1].x - waypoints[0].x;
-      const dz = waypoints[1].z - waypoints[0].z;
-      group.rotation.y = Math.atan2(dx, dz);
-    }
-
-    this.scene.add(group);
-
-    const p: AnimProduct = {
-      mesh: group, waypoints, totalDist, progress: 0,
-      speed: TRAVEL_SPEED / totalDist, alive: true,
-      processingAt: processingAt || null, processDuration: processDuration || 0,
-      isPallet,
-      phase: 'travel', phaseTimer: 0,
-      idleWaypoints, idleTotalDist,
-      stationCenter, approachDir,
-    };
-    this.products.push(p);
-    return p;
-  }
-
-  processEvents(events: any[], stationProducts: Record<string, any>) {
-    for (const evt of events) {
-      const evtKey = `${evt.type}-${evt.entity_id}-${evt.time}`;
-      if (this.processedEvents.has(evtKey)) continue;
-      this.processedEvents.add(evtKey);
-      if (this.processedEvents.size > 500) {
-        const arr = [...this.processedEvents];
-        this.processedEvents = new Set(arr.slice(-250));
-      }
-
-      // entity_id could be a station name — resolve to node ID
-      const entityId = this.nameToId.get(evt.entity_id) || evt.entity_id;
-      const d = evt.details || {};
-
-      if (evt.type === 'processing_start') {
-        const sources = this.edgeIncoming.get(entityId);
-        if (sources?.length) {
-          const productType = (d.product_type || d.productType || 'default') as string;
-          const cycleTime = (d.cycle_time || d.cycleTime || 2) as number;
-          this.spawn(sources[0], entityId, productType, entityId, cycleTime);
-        }
-      } else if (evt.type === 'processing_complete') {
-        const targets = this.edgeOutgoing.get(entityId);
-        if (targets?.length) {
-          const productType = stationProducts[evt.entity_id]?.productType || 'default';
-          // Spawn from station door (front), not center — operator exits with product
-          const stationPos = this.nodePositions.get(entityId);
-          const tgtPos = this.nodePositions.get(targets[0]);
-          let srcOverride: THREE.Vector3 | undefined;
-          if (stationPos && tgtPos) {
-            const dir = new THREE.Vector3().subVectors(tgtPos, stationPos);
-            dir.y = 0;
-            if (dir.length() > 0.01) {
-              dir.normalize();
-              srcOverride = stationPos.clone().add(dir.multiplyScalar(DOOR_OFFSET));
-              srcOverride.y = 0;
-            }
-          }
-          this.spawn(entityId, targets[0], productType, undefined, undefined, srcOverride);
-        }
-      } else if (evt.type === 'source_generate') {
-        const targets = this.edgeOutgoing.get(entityId);
-        if (targets?.length) {
-          const productType = (d.product_type || d.productType || 'default') as string;
-          this.spawn(entityId, targets[0], productType);
-        }
-      }
-    }
-  }
-
-  processAmbientFlow(edgeFlowCounts: Record<string, number>) {
-    for (const [edgeKey, count] of Object.entries(edgeFlowCounts)) {
-      if (count <= 0 || Math.random() > Math.min(0.3, count * 0.01)) continue;
-      const [srcName, tgtName] = edgeKey.split('->');
-      const srcId = this.nameToId.get(srcName) || srcName;
-      const tgtId = this.nameToId.get(tgtName) || tgtName;
-      const p = this.spawn(srcId, tgtId, 'ambient');
-      if (p) p.speed *= 0.8 + Math.random() * 0.4;
-    }
-  }
-
-  /** Animate walking (leg swing) for operator meshes */
-  private animateWalk(p: AnimProduct, elapsed: number, progressVal: number) {
-    const walker = p.mesh.userData.walker as Walker | undefined;
-    if (walker) {
-      const last = (p.mesh.userData.lastPos as THREE.Vector3 | undefined) ?? p.mesh.position.clone();
-      const lastT = (p.mesh.userData.lastT as number | undefined) ?? elapsed;
-      const d = Math.hypot(p.mesh.position.x - last.x, p.mesh.position.z - last.z);
-      walker.stride(d, Math.max(1e-3, elapsed - lastT), true);
-      p.mesh.userData.lastPos = p.mesh.position.clone();
-      p.mesh.userData.lastT = elapsed;
-      return;
-    }
-    // Walk animation for humanoids (leg swing)
-    const legL = p.mesh.getObjectByName('legL') as THREE.Mesh;
-    const legR = p.mesh.getObjectByName('legR') as THREE.Mesh;
-    if (legL && legR) {
-      const swing = Math.sin(elapsed * 10 + progressVal * 20) * 0.35;
-      legL.rotation.x = swing;
-      legR.rotation.x = -swing;
-    }
-  }
-
-  /** Stop legs in neutral position */
-  private stopLegs(p: AnimProduct) {
-    const walker = p.mesh.userData.walker as Walker | undefined;
-    if (walker) { walker.stride(0, 1, true); return; }
-    const legL = p.mesh.getObjectByName('legL') as THREE.Mesh;
-    const legR = p.mesh.getObjectByName('legR') as THREE.Mesh;
-    if (legL) legL.rotation.x = 0;
-    if (legR) legR.rotation.x = 0;
-  }
-
-  /** Create a sliding door panel at station face for loading animation */
-  private createDoorAnimation(p: AnimProduct) {
-    if (!p.stationCenter || !p.approachDir) return;
-    const doorGeo = new THREE.BoxGeometry(0.8, 0.9, 0.04);
-    const doorMat = new THREE.MeshStandardMaterial({
-      color: 0x88ccff, transparent: true, opacity: 0.6,
-      roughness: 0.1, metalness: 0.3,
-    });
-    const door = new THREE.Mesh(doorGeo, doorMat);
-    // Position between operator stop and station center
-    const doorPos = p.stationCenter.clone().sub(
-      p.approachDir.clone().multiplyScalar(DOOR_OFFSET * 0.6)
-    );
-    door.position.copy(doorPos);
-    door.position.y = 0.5;
-    door.rotation.y = Math.atan2(p.approachDir.x, p.approachDir.z);
-    // Store slide direction (perpendicular to approach)
-    const slideDir = new THREE.Vector3(-p.approachDir.z, 0, p.approachDir.x);
-    door.userData.basePos = doorPos.clone();
-    door.userData.slideDir = slideDir;
-    this.scene.add(door);
-    p.doorMesh = door;
-  }
-
-  /** Build a small KPI display stand placed in front of the operator's idle position */
-  private createKPIScreen(p: AnimProduct) {
-    if (!p.idleWaypoints || !p.stationCenter) return;
-    const operatorPos = p.idleWaypoints[p.idleWaypoints.length - 1];
-
-    // Place screen 0.5 units in front of operator (toward station)
-    const toStation = new THREE.Vector3().subVectors(p.stationCenter, operatorPos);
-    toStation.y = 0;
-    if (toStation.length() > 0.01) toStation.normalize();
-    const screenPos = operatorPos.clone().add(toStation.clone().multiplyScalar(0.5));
-
-    const g = new THREE.Group();
-    const add = SimulationAnimator._m;
-    // Post/stand
-    add(g, new THREE.CylinderGeometry(0.02, 0.025, 1.2, 8), M.chrome, 0, 0.6, 0);
-    // Base plate
-    add(g, new THREE.CylinderGeometry(0.15, 0.15, 0.03, 12), M.darkChrome, 0, 0.015, 0);
-    // Screen housing
-    add(g, new THREE.BoxGeometry(0.5, 0.35, 0.03), M.bodyDark, 0, 1.1, 0);
-    // Screen display (glowing)
-    const screenMat = new THREE.MeshStandardMaterial({
-      color: 0x1a3a5a, emissive: 0x0066cc, emissiveIntensity: 0.4, roughness: 0.2,
-    });
-    add(g, new THREE.BoxGeometry(0.44, 0.29, 0.005), screenMat, 0, 1.1, 0.018);
-    // KPI indicator bars (3 colored bars)
-    const barColors = [0x22c55e, 0xf59e0b, 0x3b82f6];
-    for (let i = 0; i < 3; i++) {
-      const barMat = new THREE.MeshStandardMaterial({
-        color: barColors[i], emissive: barColors[i], emissiveIntensity: 0.6,
-      });
-      const w = 0.06 + (i === 0 ? 0.12 : i === 1 ? 0.08 : 0.10);
-      add(g, new THREE.BoxGeometry(w, 0.04, 0.006), barMat, -0.1 + i * 0.14, 1.08 + (i - 1) * 0.07, 0.019);
-    }
-    g.position.copy(screenPos);
-    g.position.y = 0;
-    // Face the screen toward the operator (away from station)
-    const dx = operatorPos.x - screenPos.x;
-    const dz = operatorPos.z - screenPos.z;
-    g.rotation.y = Math.atan2(dx, dz);
-    this.scene.add(g);
-    p.kpiScreen = g;
-  }
-
-  /** Dispose a THREE group and all its children */
-  private disposeGroup(group: THREE.Group | THREE.Mesh) {
-    this.scene.remove(group);
-    group.traverse(child => {
-      if ((child as THREE.Mesh).isMesh) {
-        (child as THREE.Mesh).geometry.dispose();
-        const m = (child as THREE.Mesh).material;
-        if (Array.isArray(m)) m.forEach(mat => mat.dispose());
-        else (m as THREE.Material).dispose();
-      }
-    });
-  }
-
-  update(dt: number, elapsed: number) {
-    const toRemove: number[] = [];
-    this.products.forEach((p, i) => {
-      if (!p.alive) { toRemove.push(i); return; }
-
-      switch (p.phase) {
-        case 'travel': {
-          p.progress += p.speed * dt;
-
-          if (p.progress >= 1 && p.onConveyor) {
-            p.alive = false; // carton enters the machine
-            return;
-          }
-          if (p.progress >= 1) {
-            // Arrived at destination
-            const lastWp = p.waypoints[p.waypoints.length - 1];
-            p.mesh.position.copy(lastWp);
-
-            if (p.processingAt && p.processDuration > 0) {
-              // Arrived at station/equipment for processing → loading phase
-              p.phase = 'loading';
-              p.phaseTimer = LOADING_TIME;
-              this.stopLegs(p);
-              if (!p.isPallet) this.createDoorAnimation(p);
-            } else {
-              // Non-processing target (buffer, sink, etc.) — deposit then go to idle spot
-              p.phase = 'depositing';
-              p.phaseTimer = DEPOSIT_TIME;
-              p.processDuration = Math.max(p.processDuration, 5.0); // stay visible at idle spot
-              this.stopLegs(p);
-              // Compute idle path: perpendicular to travel direction
-              const wp = p.waypoints;
-              const lastSeg = new THREE.Vector3().subVectors(wp[wp.length - 1], wp[Math.max(0, wp.length - 2)]);
-              lastSeg.y = 0;
-              if (lastSeg.length() > 0.01) {
-                lastSeg.normalize();
-                const perp = new THREE.Vector3(-lastSeg.z, 0, lastSeg.x);
-                const idleDist = p.isPallet ? IDLE_OFFSET * 1.5 : IDLE_OFFSET;
-                const idlePos = lastWp.clone().add(perp.clone().multiplyScalar(idleDist));
-                p.idleWaypoints = [lastWp.clone(), idlePos];
-                p.idleTotalDist = idleDist;
-                p.stationCenter = lastWp.clone();
-                p.approachDir = lastSeg.clone();
-              }
-            }
-            return;
-          }
-
-          // Follow Manhattan waypoint path
-          const { pos, angle } = this.samplePath(p.waypoints, p.totalDist, p.progress);
-          p.mesh.position.copy(pos);
-          p.mesh.rotation.y = angle;
-          this.animateWalk(p, elapsed, p.progress);
-          break;
-        }
-
-        case 'loading': {
-          p.phaseTimer -= dt;
-          const t = 1 - (p.phaseTimer / LOADING_TIME); // 0→1
-
-          // Animate door sliding open then closed
-          if (p.doorMesh) {
-            const basePos = p.doorMesh.userData.basePos as THREE.Vector3;
-            const slideDir = p.doorMesh.userData.slideDir as THREE.Vector3;
-            const doorMat = p.doorMesh.material as THREE.MeshStandardMaterial;
-
-            if (t < 0.5) {
-              // Door slides open
-              const openT = t * 2;
-              p.doorMesh.position.copy(basePos).add(slideDir.clone().multiplyScalar(openT * 0.6));
-              p.doorMesh.position.y = 0.5;
-              doorMat.opacity = 0.6 - openT * 0.2;
-            } else {
-              // Door slides closed
-              const closeT = (t - 0.5) * 2;
-              p.doorMesh.position.copy(basePos).add(slideDir.clone().multiplyScalar((1 - closeT) * 0.6));
-              p.doorMesh.position.y = 0.5;
-              doorMat.opacity = 0.4 + closeT * 0.2;
-            }
-          }
-
-          // Hide product at 40% through loading
-          if (t >= 0.4) {
-            const product = p.mesh.getObjectByName('product');
-            if (product) product.visible = false;
-            // For forklifts, hide pallet cargo
-            if (p.isPallet) {
-              p.mesh.children.forEach(child => {
-                if (child.position.y > 0.2 && child.position.z > 0.2) {
-                  child.visible = false;
-                }
-              });
-            }
-          }
-
-          if (p.phaseTimer <= 0) {
-            // Clean up door mesh
-            if (p.doorMesh) {
-              this.disposeGroup(p.doorMesh);
-              p.doorMesh = undefined;
-            }
-            // Transition: drive/walk to idle spot
-            if (p.idleWaypoints && p.idleTotalDist && p.idleTotalDist > 0.01) {
-              p.phase = 'idle_walk';
-              p.idleProgress = 0;
-              if (!p.isPallet) this.createKPIScreen(p); // operators get KPI screen, forklifts just park
-            } else {
-              p.phase = 'waiting';
-            }
-          }
-          break;
-        }
-
-        case 'idle_walk': {
-          if (!p.idleWaypoints || !p.idleTotalDist) { p.phase = 'waiting'; return; }
-          p.idleProgress = (p.idleProgress || 0) + (TRAVEL_SPEED / p.idleTotalDist) * dt;
-
-          if (p.idleProgress >= 1) {
-            // Arrived at idle spot (KPI screen)
-            const idleDest = p.idleWaypoints[p.idleWaypoints.length - 1];
-            p.mesh.position.copy(idleDest);
-            p.phase = 'waiting';
-            this.stopLegs(p);
-            // Face back toward station / KPI screen
-            if (p.stationCenter) {
-              const dx = p.stationCenter.x - idleDest.x;
-              const dz = p.stationCenter.z - idleDest.z;
-              p.mesh.rotation.y = Math.atan2(dx, dz);
-            }
-            return;
-          }
-
-          const { pos, angle } = this.samplePath(p.idleWaypoints, p.idleTotalDist, p.idleProgress);
-          p.mesh.position.copy(pos);
-          p.mesh.rotation.y = angle;
-          this.animateWalk(p, elapsed, p.idleProgress);
-          break;
-        }
-
-        case 'waiting': {
-          p.processDuration -= dt;
-          // Gentle fade-out during last 1.5 seconds instead of abrupt vanish
-          if (p.processDuration < 1.5 && p.processDuration > 0) {
-            const fade = p.processDuration / 1.5;
-            p.mesh.traverse(child => {
-              if ((child as THREE.Mesh).isMesh) {
-                const m = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-                if (!m.transparent) { m.transparent = true; m.needsUpdate = true; }
-                m.opacity = fade;
-              }
-            });
-            // Also fade KPI screen
-            if (p.kpiScreen) {
-              p.kpiScreen.traverse(child => {
-                if ((child as THREE.Mesh).isMesh) {
-                  const m = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-                  if (!m.transparent) { m.transparent = true; m.needsUpdate = true; }
-                  m.opacity = fade;
-                }
-              });
-            }
-          }
-          if (p.processDuration <= 0) {
-            p.alive = false;
-          }
-          break;
-        }
-
-        case 'depositing': {
-          p.phaseTimer -= dt;
-          const t = 1 - (p.phaseTimer / DEPOSIT_TIME); // 0→1
-
-          if (p.isPallet) {
-            // Forklift: lower forks animation (tilt down slightly)
-            if (t < 0.5) {
-              p.mesh.rotation.x = t * 0.15; // tilt forks down
-            } else {
-              p.mesh.rotation.x = (1 - t) * 0.15; // level back
-            }
-          } else {
-            // Operator: bend forward to place product
-            if (t < 0.5) {
-              p.mesh.rotation.x = -t * 0.3;
-            } else {
-              p.mesh.rotation.x = -(1 - t) * 0.3;
-            }
-          }
-
-          // Hide product/pallet at midpoint
-          if (t >= 0.5) {
-            const product = p.mesh.getObjectByName('product');
-            if (product) product.visible = false;
-            // For forklifts, also hide pallet and product boxes
-            if (p.isPallet) {
-              p.mesh.traverse(child => {
-                if (child.name === 'pallet' || child.name === 'palletProduct') {
-                  child.visible = false;
-                }
-              });
-              // Hide everything above the forks (pallet area) by position
-              p.mesh.children.forEach(child => {
-                if (child.position.y > 0.2 && child.position.z > 0.2) {
-                  child.visible = false;
-                }
-              });
-            }
-          }
-
-          if (p.phaseTimer <= 0) {
-            p.mesh.rotation.x = 0;
-            // Drive/walk to idle spot
-            if (p.idleWaypoints && p.idleTotalDist && p.idleTotalDist > 0.01) {
-              p.phase = 'idle_walk';
-              p.idleProgress = 0;
-              if (!p.isPallet) this.createKPIScreen(p);
-            } else {
-              p.phase = 'waiting';
-            }
-          }
-          break;
-        }
-      }
-    });
-
-    for (let i = toRemove.length - 1; i >= 0; i--) {
-      const p = this.products[toRemove[i]];
-      this.disposeGroup(p.mesh);
-      // Clean up KPI screen
-      if (p.kpiScreen) this.disposeGroup(p.kpiScreen);
-      // Clean up door mesh if still present
-      if (p.doorMesh) this.disposeGroup(p.doorMesh);
-      this.products.splice(toRemove[i], 1);
-    }
-  }
-
-  updateStationStates(stationStates: Record<string, string>, nodeGroups: Map<string, THREE.Group>) {
-    for (const [name, state] of Object.entries(stationStates)) {
-      const id = this.nameToId.get(name);
-      if (!id) continue;
-      const group = nodeGroups.get(id);
-      if (!group) continue;
-
-      // Update andon lamp stack (new detailed models)
-      setStatusLampState(group, state);
-
-      // Also update legacy statusLight sphere for backwards compat
-      const statusLight = group.children.find(c => c.name === 'statusLight');
-      if (statusLight && (statusLight as THREE.Mesh).isMesh) {
-        const color = STATE_COLORS[state] || STATE_COLORS.idle;
-        const m = (statusLight as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        m.color.setHex(color);
-        if (m.emissive) m.emissive.setHex(color);
-      }
-    }
-  }
-
-  clear() {
-    this.products.forEach(p => {
-      this.disposeGroup(p.mesh);
-      if (p.kpiScreen) this.disposeGroup(p.kpiScreen);
-      if (p.doorMesh) this.disposeGroup(p.doorMesh);
-    });
-    this.products = [];
-    this.processedEvents.clear();
-  }
-
-  dispose() {
-    this.clear();
-    this.partGeos.raw.dispose();
-    this.partGeos.inProcess.dispose();
-    this.partGeos.finished.dispose();
-    this.partGeos.fallback.dispose();
-  }
+/** Show each station's state on its signal tower. */
+function updateStationLamps(stationStates: Record<string, string>, nodeGroups: Map<string, THREE.Group>) {
+  nodeGroups.forEach((group, id) => {
+    const state = stationStates[group.userData.nodeName as string] ?? stationStates[id];
+    if (!state) return;
+    setStatusLampState(group, state);
+    // Older models carry a single lamp sphere instead
+    const lamp = group.children.find((c) => c.name === 'statusLight') as THREE.Mesh | undefined;
+    if (!lamp?.isMesh) return;
+    const color = STATE_COLORS[state] ?? STATE_COLORS.idle;
+    const m = lamp.material as THREE.MeshStandardMaterial;
+    m.color.setHex(color);
+    m.emissive?.setHex(color);
+  });
 }
 
 // ── Unified Node Position Lookup ───────────────────────────────────────────────
@@ -2174,8 +1187,7 @@ export function Factory3DView() {
     clock: THREE.Clock;
     raycaster: THREE.Raycaster;
     mouse: THREE.Vector2;
-    animator: SimulationAnimator;
-    lastAmbientSpawn: number;
+    animator: PartAnimator;
     bottleneckLabel: THREE.Sprite;
     bottleneckNodeId: string;
     bottleneckMaxUtil: number;
@@ -2342,6 +1354,7 @@ export function Factory3DView() {
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    ground.name = '_ground';
     scene.add(ground);
 
     // Floor grid — bright lines visible against dark floor
@@ -2349,6 +1362,7 @@ export function Factory3DView() {
     grid.position.y = 0.003;
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.45;
+    grid.name = '_grid';
     scene.add(grid);
 
     // Selection ring
@@ -2357,7 +1371,7 @@ export function Factory3DView() {
 
     const clock = new THREE.Clock();
 
-    const animator = new SimulationAnimator(scene);
+    const animator = new PartAnimator(scene, CONV_TOP);
 
     // Bottleneck marker
     const bottleneckLabel = createTextSprite('⚠ BOTTLENECK');
@@ -2396,7 +1410,6 @@ export function Factory3DView() {
       cameraBookmarks,
       hudVisible: false,
       lastHUDSync: 0,
-      lastAmbientSpawn: 0,
       bottleneckLabel,
       bottleneckNodeId: '' as string,
       bottleneckMaxUtil: 0,
@@ -2824,15 +1837,10 @@ export function Factory3DView() {
 
       // Process live simulation events
       if (liveState.recentEvents.length > 0) {
-        state.animator.processEvents(liveState.recentEvents, liveState.stationProducts);
-      }
-      // Ambient flow particles
-      if (elapsed - state.lastAmbientSpawn > 0.8 && Object.keys(liveState.edgeFlowCounts).length > 0) {
-        state.lastAmbientSpawn = elapsed;
-        state.animator.processAmbientFlow(liveState.edgeFlowCounts);
+        state.animator.addEvents(liveState.recentEvents);
       }
       // Station state colors
-      state.animator.updateStationStates(liveState.stationStates, state.nodeGroups);
+      updateStationLamps(liveState.stationStates, state.nodeGroups);
 
       // ── Hide connections during simulation — operators/forklifts carry products ──
       // Connections are only shown when no live data (design mode)
@@ -2994,7 +2002,7 @@ export function Factory3DView() {
         for (const [name, util] of utilEntries) {
           if (util > maxUtil) {
             maxUtil = util;
-            const id = state.animator['nameToId']?.get(name);
+            const id = state.animator.idOf(name);
             if (id) bottleneckId = id;
           }
         }
@@ -3012,7 +2020,7 @@ export function Factory3DView() {
         // Off-shift: everything dim, interior light off
         const stationStateEntries = Object.entries(liveState.stationStates);
         for (const [name, st] of stationStateEntries) {
-          const id = state.animator['nameToId']?.get(name);
+          const id = state.animator.idOf(name);
           if (!id) continue;
           const group = state.nodeGroups.get(id);
           if (!group) continue;
@@ -3528,7 +2536,7 @@ export function Factory3DView() {
     const nodeMap = new Map(nodes.map(n => [n.id, n]));
 
     // Update simulation animator topology
-    s.animator.updateTopology(model);
+    s.animator.setModel(model, (type) => PEOPLE_TYPES.has(type));
 
     // Determine which nodes to add / remove
     const currentIds = new Set(nodes.map(n => n.id));
@@ -3816,6 +2824,19 @@ export function Factory3DView() {
       }
     });
 
+    // Big machines need more than the minimum spacing: push apart what still touches
+    const spots = nodes.map((n) => {
+      const p = positions3d.get(n.id)!, u = s.nodeGroups.get(n.id)!.userData, b = u.rackBounds, f = u.fenced ? 0.55 : 0;
+      return b
+        ? { id: n.id, dx: (b.x0 + b.x1) / 2, x: p.x + (b.x0 + b.x1) / 2, z: p.z, hx: (b.x1 - b.x0) / 2, hz: 1.5, alongX: true }
+        : { id: n.id, dx: 0, x: p.x, z: p.z, hx: u.halfX + f, hz: u.halfZ + f };
+    });
+    separate(spots, 0.7);
+    for (const o of spots) {
+      positions3d.set(o.id, { x: o.x - o.dx, z: o.z });
+      s.nodeGroups.get(o.id)!.position.set(o.x - o.dx, 0, o.z);
+    }
+
     // Sync dynamic lighting positions
     if (s.dynamicLighting) {
       s.dynamicLighting.syncPositions(s.nodeGroups);
@@ -3830,9 +2851,6 @@ export function Factory3DView() {
         });
       }, 500);
     }
-
-    // Sync spread positions to animator so products animate to correct locations
-    s.animator.syncPositions(positions3d);
 
     // Remove old connections and their conveyor parts
     s.connections.forEach(conn => {
@@ -3881,7 +2899,25 @@ export function Factory3DView() {
 
     // Create connections + floor paths
     const conveyorRoutes = new Map<string, THREE.Vector3[]>();
+    const onFloor: { source: string; target: string; kind: CarrierKind }[] = [];
     const usedFaces = new Map<string, Set<string>>();
+    /** Machine footprint, with its fence for everyone who stays outside */
+    const spot = (id: string, fence: boolean): Stop => {
+      const p = positions3d.get(id)!, u = s.nodeGroups.get(id)?.userData, f = fence && u?.fenced ? 0.55 : 0;
+      return { x: p.x, z: p.z, hx: (u?.halfX ?? 0.8) + f, hz: (u?.halfZ ?? 0.6) + f };
+    };
+    const racks: Rect[] = nodes.flatMap((n) => {
+      const b = s.nodeGroups.get(n.id)?.userData.rackBounds, p = positions3d.get(n.id)!;
+      // The rack block; its dock in front stays open
+      return b ? [{ x0: p.x + b.x0, x1: p.x + b.x1, z0: p.z + b.z0, z1: p.z - 1 }] : [];
+    });
+    const splits = new Map<string, number>(), joins = new Map<string, number>();
+    for (const c of model.connections) {
+      splits.set(c.source, (splits.get(c.source) ?? 0) + 1);
+      joins.set(c.target, (joins.get(c.target) ?? 0) + 1);
+    }
+    const placed: { source: string; target: string; rects: Rect[] }[] = [];
+    const drawn: [THREE.Vector3, THREE.Vector3][] = [];
     /** Flow-aligned models (buffers, line ends) only accept flow at their roller ends. */
     const fixedFace = (g: THREE.Group | undefined, end: 1 | -1): Face | undefined => {
       if (!g || !FLOW_ALIGNED.has(g.userData.nodeType) ||
@@ -3908,21 +2944,13 @@ export function Factory3DView() {
       const mode = (conn as { transport?: string }).transport ?? 'auto';
       // Not every link is a conveyor: hand-over, carried by a person, or by a vehicle
       if (mode === 'direct') return;
-      if (mode === 'manual') {
-        const walkway = createFloorPath(floorStart, floorEnd, false);
-        s.scene.add(walkway);
-        s.floorPaths.push(walkway);
-        return;
-      }
-      const isForklift = mode === 'forklift' || mode === 'agv' || (mode === 'auto' && isNodePallet(srcNode)) || (mode === 'auto' && isNodePallet(tgtNode));
-      const isVehicle = mode === 'auto' && (VEHICLE_TYPES.has(srcNode.type) || VEHICLE_TYPES.has(tgtNode.type));
-      if (isForklift || isVehicle) {
-        // Vehicles drive on a marked floor route instead of a conveyor
-        const floorPath = createFloorPath(floorStart, floorEnd, true);
-        s.scene.add(floorPath);
-        s.floorPaths.push(floorPath);
-        return;
-      }
+      const vehicle = [srcNode, tgtNode].find((n) => VEHICLE_TYPES.has(n.type))?.type;
+      const kind: CarrierKind | undefined = mode === 'manual' ? 'person'
+        : mode === 'forklift' || mode === 'agv' ? mode
+        : mode !== 'auto' ? undefined
+        : vehicle ? (vehicle as CarrierKind)
+        : isNodePallet(srcNode) || isNodePallet(tgtNode) ? 'forklift' : undefined;
+      if (kind) { onFloor.push({ source: conn.source, target: conn.target, kind }); return; }
 
       const sg = s.nodeGroups.get(conn.source), tg = s.nodeGroups.get(conn.target);
       const sh = { x: sg?.userData.halfX ?? 0.8, z: sg?.userData.halfZ ?? 0.6 };
@@ -3932,18 +2960,59 @@ export function Factory3DView() {
       const r = routeConveyor(floorStart, floorEnd, sh, th, {
         usedSrc, usedTgt,
         srcFace: fixedFace(sg, +1), tgtFace: fixedFace(tg, -1),
+        jog: joins.get(conn.target)! > 1 ? 'target' : splits.get(conn.source)! > 1 ? 'source' : undefined,
       });
+      // The simple shape runs into something: look for a way around
+      const from = spot(conn.source, false), to = spot(conn.target, false);
+      const others = [...racks, ...nodes.filter((n) => n.id !== conn.source && n.id !== conn.target && !PEOPLE_TYPES.has(n.type)).map((n) => rectOf(spot(n.id, true)))];
+      const belts = placed.filter((b) => b.source !== conn.source && b.target !== conn.target).flatMap((b) => b.rects);
+      const own = [rectOf(from), rectOf(to)];
+      const GAP = CONV_W / 2 + 0.08;
+      if (!pathIsClear(r.path, others, GAP) || !pathIsClear(r.path, own, -0.05) || !pathIsClear(r.path, belts, GAP)) {
+        const side = (fixed: Face | undefined, used: Set<string>) => (f: Face) => (fixed && faceKey(fixed) !== faceKey(f) ? 40 : 0) + (used.has(faceKey(f)) ? 6 : 0);
+        const way = floorRoute(from, to, {
+          solid: [...others, ...own], belts, clear: GAP, reach: 0.35 + CONV_W / 2,
+          fromCost: side(fixedFace(sg, +1), usedSrc), toCost: side(fixedFace(tg, -1), usedTgt),
+        });
+        if (way) {
+          const edge = (o: Stop, f: Face) => (f.axis === 'x' ? { x: o.x + f.sign * o.hx, z: o.z } : { x: o.x, z: o.z + f.sign * o.hz });
+          r.path = corners([edge(from, way.from), ...way.path, edge(to, way.to)]).map((p) => new THREE.Vector3(p.x, 0, p.z));
+          r.srcFace = way.from; r.tgtFace = way.to;
+        }
+      }
+      placed.push({ source: conn.source, target: conn.target, rects: beltRects(r.path) });
       usedSrc.add(faceKey(r.srcFace)); usedFaces.set(conn.source, usedSrc);
       usedTgt.add(faceKey(r.tgtFace)); usedFaces.set(conn.target, usedTgt);
       const route = r.path;
       const guards = /pack|pallet|box|carton|ship/i.test(`${srcNode.name} ${tgtNode.name}`);
-      const connection = createConveyorConnection(route, flowRate, maxFlowRate, guards);
+      const connection = createConveyorConnection(route, flowRate, maxFlowRate, guards, drawn);
       connection.userData.edgeKey = edgeKey;
       s.scene.add(connection);
       s.connections.push(connection);
       conveyorRoutes.set(`${conn.source}->${conn.target}`, route);
     });
-    s.animator.setConveyorRoutes(conveyorRoutes);
+
+    // People and vehicles go around the machines, and around the conveyors if they can
+    const lanes = new Map<string, Lane>();
+    conveyorRoutes.forEach((path, key) => lanes.set(key, { kind: 'belt', path }));
+    const belts: Rect[] = [...conveyorRoutes.values()].flatMap(beltRects);
+    const solid: Rect[] = [...racks, ...nodes.map((n) => rectOf(spot(n.id, true)))];
+    const floorRoutes: THREE.Vector3[][] = [];
+    for (const { source, target, kind } of onFloor) {
+      const [clear, reach] = kind === 'forklift' ? [0.6, 1.5] : kind === 'agv' ? [0.55, 0.9] : [0.4, 0.65];
+      const from = spot(source, true), to = spot(target, true);
+      const way = floorRoute(from, to, { solid, belts, clear, reach });
+      const path = way ? way.path.map((p) => new THREE.Vector3(p.x, 0, p.z)) : [new THREE.Vector3(from.x, 0, from.z), new THREE.Vector3(to.x, 0, to.z)];
+      const marks = createFloorPath(path, kind !== 'person');
+      s.scene.add(marks);
+      s.floorPaths.push(marks);
+      if (!way) continue; // no room to drive: show the link only
+      lanes.set(`${source}->${target}`, { kind, path });
+      floorRoutes.push(path);
+      // The next vehicle must not park or stop where this one does
+      for (const p of [path[0], path[path.length - 1]]) solid.push({ x0: p.x - 0.5, x1: p.x + 0.5, z0: p.z - 0.5, z1: p.z + 0.5 });
+    }
+    s.animator.setLanes(lanes);
 
     // Fences get openings where conveyors pass through
     const fenceOpenings = new Map<string, THREE.Vector3[]>();
@@ -3973,7 +3042,7 @@ export function Factory3DView() {
           block: rb ? { x0: p.x + rb.x0, x1: p.x + rb.x1, z0: p.z + rb.z0, z1: p.z + rb.z1 } : undefined,
           yard: rb?.yard ? { x0: p.x + rb.yard.x0, x1: p.x + rb.yard.x1, z0: p.z + rb.yard.z0, z1: p.z + rb.yard.z1 } : undefined };
       }),
-      routes: [...conveyorRoutes.values()],
+      routes: [...conveyorRoutes.values(), ...floorRoutes],
     };
     rebuildSurroundings(s, sceneryRef.current);
     const el = containerRef.current;
@@ -3981,6 +3050,16 @@ export function Factory3DView() {
     if (nodes.length > 0) {
       // Fit the shadow map to the layout: the same texture, much sharper shadows
       const x = layoutExtent(s.layoutInfo);
+      // The floor reaches past every wall, also for the longest lines
+      const ground = s.scene.getObjectByName('_ground'), grid = s.scene.getObjectByName('_grid') as THREE.GridHelper | undefined;
+      const size = Math.max(100, Math.ceil((x.r * 2 + 50) / 20) * 20);
+      for (const o of [ground, grid]) o?.position.set(Math.round(x.x), o.position.y, Math.round(x.z));
+      ground?.scale.setScalar(size / 100);
+      if (grid && (grid.userData.size ?? 100) !== size) {
+        grid.geometry.dispose();
+        grid.geometry = new THREE.GridHelper(size, size, 0xa3aebb, 0xa3aebb).geometry;
+        grid.userData.size = size;
+      }
       s.dir.target.position.set(x.x, 0, x.z);
       s.dir.position.set(x.x + x.r * 0.7, x.r * 1.15 + 4, x.z + x.r * 0.95);
       const cam = s.dir.shadow.camera;

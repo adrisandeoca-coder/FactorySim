@@ -322,7 +322,7 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
   for (const n of info.nodes) {
     if (!STAFFED.has(n.type) || n.block || n.staff === 'none') continue;
     // Fenced machines: the mat goes outside the fence (fence = footprint + 0.5 m)
-    const off = n.staff === 'outside' ? 1.05 : 0.6;
+    const off = n.staff === 'outside' ? 1.2 : 0.6;
     const cands: [number, number][] = [
       [n.x, n.z + n.hz + off], [n.x + n.hx + off, n.z], [n.x - n.hx - off, n.z], [n.x, n.z - n.hz - off],
     ];

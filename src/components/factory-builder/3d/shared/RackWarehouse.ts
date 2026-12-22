@@ -372,8 +372,10 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
   const forklifts: THREE.Group[] = [];
   if (!asrs) {
     for (let i = 0; i < E.forklifts; i++) {
-      // Inside the warehouse's own front zone, clear of conveyors that meet the dock
-      parkSpots.push(new THREE.Vector3(width / 2 - 1.2, 0, -Math.min(2.2, L.frontClearance * 0.55) - i * 1.6));
+      // In front of a rack row, so parked trucks leave the aisles and the dock lane open
+      const k = L.aisles - (i % (L.aisles + 1));
+      const x = k === L.aisles ? rackX(L.aisles - 1, 1) : k === 0 ? rackX(0, 0) : (rackX(k - 1, 1) + rackX(k, 0)) / 2;
+      parkSpots.push(new THREE.Vector3(x, 0, -Math.max(1.6, L.frontClearance - 1.8)));
       const f = buildForklift();
       f.scale.setScalar(FL_SCALE);
       // Pallet on the forks while driving a load (own carton material: coloured by SKU)
@@ -386,6 +388,7 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
       f.add(load);
       f.userData.load = load;
       f.userData.loadBox = loadBox;
+      f.name = `_truck${i}`;
       f.position.copy(parkSpots[i]);
       f.rotation.y = Math.PI / 2; // forks toward the racks (−Z)
       g.add(f);
@@ -592,6 +595,21 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
     (mesh.material as THREE.MeshStandardMaterial).color.set(sku >= 0 ? PRODUCT_PALETTE[sku % PRODUCT_PALETTE.length] : 0xd9a066);
   };
 
+  /** Every truck has its own place at the dock */
+  const dockX = (i: number) => Math.max(-width / 2 + 1, Math.min(width / 2 - 1, (i - (E.forklifts - 1) / 2) * 1.6));
+  const TRUCK_ROOM = 1.9;
+  /** Trucks that meet in the front zone wait for each other instead of driving through. */
+  const keepApart = () => {
+    for (let i = 1; i < forklifts.length; i++) for (let j = 0; j < i; j++) {
+      const a = forklifts[j].position, b = forklifts[i].position;
+      if (b.z < bayZ(0)) continue; // alone in its aisle
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      if (d >= TRUCK_ROOM) continue;
+      const side = dx || (i % 2 ? 1 : -1);
+      b.x = a.x + Math.sign(side) * Math.sqrt(Math.max(0, TRUCK_ROOM ** 2 - dz ** 2));
+    }
+  };
+
   const animateForklift = (f: THREE.Group, i: number, t: number) => {
     const tr = prep ? current(prep.fl[i] || [], flPtr, i, t) : null;
     const load = f.userData.load as THREE.Group;
@@ -600,7 +618,7 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
       const list = prep?.fl[i] || [];
       const nx = list[flPtr[i]];
       if (nx && nx[4] - t <= E.handlingTime + 0.5) {
-        f.position.set(0, 0, zDock); f.rotation.y = Math.PI / 2;
+        f.position.set(dockX(i), 0, zDock); f.rotation.y = Math.PI / 2;
         load.visible = nx[9] === 1; if (load.visible) tint(f.userData.loadBox, nx[2]);
       } else {
         f.position.copy(parkSpots[i]); f.rotation.y = Math.PI / 2; load.visible = false;
@@ -612,9 +630,10 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
     const loadedIn = tr[9] === 1, tAt = tr[10];
     const { a, side, b, lv, s } = locInfo(loc);
     const ax = aisleX(a), zMouth = bayZ(0) + 0.3, zs = slotZ(b, s);
-    const leg1 = Math.abs(ax), leg2 = Math.abs(zMouth - zDock), len = leg1 + leg2;
+    const x0 = dockX(i), dirX = Math.sign(ax - x0) || 1;
+    const leg1 = Math.abs(ax - x0), leg2 = Math.abs(zMouth - zDock), len = leg1 + leg2;
     const along = (d: number) => {
-      if (d <= leg1) { f.position.set((Math.sign(ax) || 1) * d, 0, zDock); return [Math.sign(ax) || 1, 0]; }
+      if (d <= leg1) { f.position.set(x0 + dirX * d, 0, zDock); return [dirX, 0]; }
       f.position.set(ax, 0, zDock - Math.min(d - leg1, leg2)); return [0, -1];
     };
     let liftFrac = 0;
@@ -734,6 +753,7 @@ export function buildRackWarehouse(layout: RackLayout, equipment: RackEquipment 
     }
     appliedT = t;
     forklifts.forEach((f, i) => animateForklift(f, i, t));
+    keepApart();
     cranes.forEach((c, i) => animateCrane(c, i, t));
     showStations(t);
     showTrucks(log.trucks, t);
