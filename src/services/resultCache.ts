@@ -1,43 +1,16 @@
+import { simulationInputs } from './simulationInputs';
 import type { FactoryModel, SimulationOptions, SimulationResult } from '../types';
 
 /**
  * In-memory simulation result cache.
  *
- * Hashes the simulation-relevant parts of the model + options into a cache key.
- * Position/layout data is excluded since it doesn't affect simulation output.
+ * The key is every setting that can change the result (see simulationInputs),
+ * so an edited model never gets the result of the old one.
  * Cached entries expire after 30 minutes.
  */
 
-function hashConfig(model: FactoryModel, options: SimulationOptions): string {
-  // Build a deterministic object from simulation-relevant config only
-  const relevant = {
-    stations: model.stations.map(s => ({
-      id: s.id, cycleTime: s.cycleTime, setupTime: s.setupTime,
-      mtbf: s.mtbf, mttr: s.mttr, scrapRate: s.scrapRate,
-      batchSize: s.batchSize, productCycleTimes: s.productCycleTimes,
-      shifts: s.shifts, costPerHour: s.costPerHour, costPerUnit: s.costPerUnit,
-      reworkTarget: s.reworkTarget, reworkRate: s.reworkRate,
-    })),
-    buffers: model.buffers.map(b => ({ id: b.id, capacity: b.capacity, queueRule: b.queueRule })),
-    connections: model.connections.map(c => ({ source: c.source, target: c.target, probability: c.probability })),
-    products: model.products.map(p => ({ id: p.id, routing: p.routing, arrivalRate: p.arrivalRate, priority: p.priority })),
-    orders: model.orders,
-    options: {
-      duration: options.duration,
-      warmupPeriod: options.warmupPeriod,
-      seed: options.seed,
-      replications: options.replications,
-    },
-  };
-
-  // djb2 hash of JSON string
-  const str = JSON.stringify(relevant);
-  let hash = 5381;
-  for (let i = 0; i < str.length; i++) {
-    hash = ((hash << 5) + hash) + str.charCodeAt(i);
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  return hash.toString(36);
+function cacheKey(model: FactoryModel, options: SimulationOptions): string {
+  return simulationInputs(model) + JSON.stringify(options);
 }
 
 const MAX_CACHE_SIZE = 20;
@@ -46,7 +19,7 @@ const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const cache = new Map<string, { result: SimulationResult; timestamp: number }>();
 
 export function getCachedResult(model: FactoryModel, options: SimulationOptions): SimulationResult | null {
-  const key = hashConfig(model, options);
+  const key = cacheKey(model, options);
   const entry = cache.get(key);
   if (entry) {
     if (Date.now() - entry.timestamp < CACHE_TTL_MS) {
@@ -59,7 +32,7 @@ export function getCachedResult(model: FactoryModel, options: SimulationOptions)
 }
 
 export function cacheResult(model: FactoryModel, options: SimulationOptions, result: SimulationResult): void {
-  const key = hashConfig(model, options);
+  const key = cacheKey(model, options);
   // Evict oldest if at capacity — O(n) single-pass instead of O(n log n) sort
   if (cache.size >= MAX_CACHE_SIZE) {
     let oldestKey: string | undefined;

@@ -524,7 +524,7 @@ function renderModelConfig(model: FactoryModel): string {
     if (s.shifts && s.shifts.length > 0) {
       details.push(s.shifts.map(sh => `${sh.name}: ${sh.startHour}:00-${sh.endHour}:00 (${sh.days.map(d => dayNames[d]).join(',')})`).join('; '));
     }
-    return `<div class="config-card"><div class="name">${esc(s.name)}</div><div class="detail">${details.join(' | ')}</div></div>`;
+    return `<div class="config-card"><div class="name">${esc(s.name)}</div><div class="detail">${details.map(esc).join(' | ')}</div></div>`;
   });
 
   return `

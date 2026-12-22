@@ -1313,13 +1313,13 @@ export function TemplateSelector({ isOpen, onClose }: TemplateSelectorProps) {
 
   const handleSelect = (template: Template) => {
     loadTemplate(template);
-    addToast({ type: 'success', message: `Loaded "${template.name}" template` });
+    addToast({ type: 'success', message: `Opened "${template.name}"` });
     onClose();
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={t('Select Template')} size="lg">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[32rem] overflow-y-auto">
+    <Modal isOpen={isOpen} onClose={onClose} title={t('Examples')} size="lg">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[min(32rem,calc(100dvh-13rem))] overflow-y-auto">
         {templates.map((template) => (
           <button
             type="button"
@@ -1340,7 +1340,7 @@ export function TemplateSelector({ isOpen, onClose }: TemplateSelectorProps) {
                 [template.template.buffers?.length || 0, 'buffer'],
                 [template.template.products?.length || 0, 'product'],
                 [template.template.extraNodes?.length || 0, 'other element'],
-              ] as const).map(([n, label]) => (
+              ] as const).filter(([n]) => n > 0).map(([n, label]) => (
                 <span key={label}><span className="font-semibold text-gray-700">{n}</span> {label}{n === 1 ? '' : 's'}</span>
               ))}
             </div>

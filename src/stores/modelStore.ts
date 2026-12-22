@@ -225,6 +225,29 @@ export function getDefaultExtraNodeData(type: NodeType, id: string): ExtraNodeDa
   }
 }
 
+const placed = <T extends { id: string }>(nodes: T[], at: Map<string, { x: number; y: number }>): T[] =>
+  nodes.map((n) => (at.has(n.id) ? { ...n, position: at.get(n.id)! } : n));
+
+function withAutoLayout(model: FactoryModel): FactoryModel {
+  const at = autoLayout(model.stations, model.buffers, model.extraNodes, model.connections);
+  return { ...model, stations: placed(model.stations, at), buffers: placed(model.buffers, at), extraNodes: placed(model.extraNodes, at) };
+}
+
+/** The model a template opens as. */
+export function buildTemplateModel(template: Template): FactoryModel {
+  const model: FactoryModel = {
+    ...createEmptyModel(),
+    name: template.name,
+    description: template.description,
+    ...template.template,
+  };
+  // Auto-assign 3D library models so the template renders with diverse,
+  // visually distinct geometry in 3D World instead of all stations falling
+  // back to the same default. User-set libraryModelIds are preserved.
+  autoAssignLibraryModels(model);
+  return withAutoLayout(model);
+}
+
 export const useModelStore = create<ModelState>((set, get) => ({
   model: createEmptyModel(),
   selectedNodeId: null,
@@ -251,45 +274,12 @@ export const useModelStore = create<ModelState>((set, get) => ({
   },
 
   loadTemplate: (template) => {
-    const model: FactoryModel = {
-      ...createEmptyModel(),
-      name: template.name,
-      description: template.description,
-      ...template.template,
-    };
-    // Auto-assign 3D library models so the template renders with diverse,
-    // visually distinct geometry in 3D World instead of all stations falling
-    // back to the same default. User-set libraryModelIds are preserved.
-    autoAssignLibraryModels(model);
-    set({ model, selectedNodeId: null, selectedEdgeId: null });
-    get().applyAutoLayout();
+    set({ model: buildTemplateModel(template), selectedNodeId: null, selectedEdgeId: null });
+    get().saveToHistory();
   },
 
   applyAutoLayout: () => {
-    const { model } = get();
-    const positions = autoLayout(
-      model.stations,
-      model.buffers,
-      model.extraNodes,
-      model.connections
-    );
-    set((state) => ({
-      model: {
-        ...state.model,
-        stations: state.model.stations.map((s) => {
-          const pos = positions.get(s.id);
-          return pos ? { ...s, position: pos } : s;
-        }),
-        buffers: state.model.buffers.map((b) => {
-          const pos = positions.get(b.id);
-          return pos ? { ...b, position: pos } : b;
-        }),
-        extraNodes: state.model.extraNodes.map((n) => {
-          const pos = positions.get(n.id);
-          return pos ? { ...n, position: pos } : n;
-        }),
-      },
-    }));
+    set((state) => ({ model: withAutoLayout(state.model) }));
     get().saveToHistory();
   },
 

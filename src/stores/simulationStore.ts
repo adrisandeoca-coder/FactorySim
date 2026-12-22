@@ -1,7 +1,8 @@
 import { create } from 'zustand';
-import type { SimulationResult, SimulationOptions, KPIData, Scenario } from '../types';
+import type { FactoryModel, SimulationResult, SimulationOptions, KPIData, Scenario } from '../types';
 import { useModelStore } from './modelStore';
 import { useLiveSimulationStore } from './liveSimulationStore';
+import { simulationInputs } from '../services/simulationInputs';
 import { createLogger } from '../services/logger';
 
 const log = createLogger('SimulationStore');
@@ -192,26 +193,20 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
 }));
 
 // --- Cross-store subscription ---
-// Clear stale simulation results whenever the model changes structurally
-// (stations/buffers/connections added/removed/edited), even when Dashboard
-// is unmounted.  This prevents stale KPIs from a previous model configuration.
-function modelFingerprint(m: { id?: string; stations: unknown[]; buffers: unknown[]; connections: unknown[]; products: unknown[] }): string {
-  // Include key properties (not just counts/IDs) so property edits invalidate stale results
-  const stationFP = m.stations.map((s: any) => `${s.id}:${JSON.stringify(s.cycleTime)}:${s.scrapRate ?? 0}:${s.batchSize ?? 1}:${s.mtbf ?? ''}:${s.mttr ?? ''}`).sort().join(',');
-  const bufferFP = m.buffers.map((b: any) => `${b.id}:${b.capacity}`).sort().join(',');
-  const connFP = m.connections.map((c: any) => `${c.source}-${c.target}`).sort().join(',');
-  const prodFP = m.products.map((p: any) => `${p.id}:${p.arrivalRate ?? ''}:${JSON.stringify(p.routing)}`).sort().join(',');
-  return `${m.id ?? ''}|${stationFP}|${bufferFP}|${connFP}|${prodFP}`;
-}
-let _prevFingerprint: string | undefined;
-useModelStore.subscribe((state) => {
-  const fp = modelFingerprint(state.model);
-  if (_prevFingerprint !== undefined && fp !== _prevFingerprint) {
+// Clear stale simulation results whenever anything that affects them changes,
+// even when Dashboard is unmounted. Moving or renaming a node keeps them.
+let _prevModel: FactoryModel | undefined;
+let _prevInputs: string | undefined;
+useModelStore.subscribe(({ model }) => {
+  if (model === _prevModel) return;
+  _prevModel = model;
+  const inputs = simulationInputs(model, false);
+  if (_prevInputs !== undefined && inputs !== _prevInputs) {
     useSimulationStore.getState().clearResults();
     // Also reset live simulation state (replay, utilizations, etc.)
     useLiveSimulationStore.getState().reset();
   }
-  _prevFingerprint = fp;
+  _prevInputs = inputs;
 });
 
 // Helper functions for KPI analysis
