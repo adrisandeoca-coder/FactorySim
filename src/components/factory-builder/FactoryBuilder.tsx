@@ -17,9 +17,10 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 import { useNavigate } from 'react-router-dom';
+import { usePartUi } from './3d/parts/partStore';
 import {
   Globe as GlobeIcon, LayoutTemplate, LayoutGrid, Network, Box, SquareDashed, Route, Flame, Undo2, Redo2, Search,
-  Camera, Wand2, Shapes, ArrowDownToLine, Cog, Layers, MoveRight, ScanSearch, Combine, UserRound, PackageCheck, FileCode2 } from 'lucide-react';
+  Boxes, X as XIcon, Camera, Wand2, Shapes, ArrowDownToLine, Cog, Layers, MoveRight, ScanSearch, Combine, UserRound, PackageCheck, FileCode2 } from 'lucide-react';
 import { RibbonContent, RibbonGroup, RibbonButton, RibbonSmallButton, RibbonStack, DockPanel } from '../layout/Ribbon';
 import { ModelOutline } from './ModelOutline';
 import { useModelStore } from '../../stores/modelStore';
@@ -33,6 +34,7 @@ import { useModelValidation } from '../../hooks/useModelValidation';
 import { Button } from '../common/Button';
 
 // Lazy-load the 3D view to avoid loading Three.js when not needed
+const PartLibraryPanel = lazy(() => import('./3d/parts/PartLibraryPanel'));
 const Factory3DView = lazy(() =>
   import('./3d/Factory3DView').then(m => ({ default: m.Factory3DView }))
 );
@@ -724,6 +726,9 @@ export function FactoryBuilder() {
     return () => window.removeEventListener('keydown', handler);
   }, [searchOpen]);
 
+  const libraryOpen = usePartUi((s) => s.open);
+  const setLibraryOpen = usePartUi((s) => s.setOpen);
+
   const extraNodeEntry = selectedNodeId
     ? model.extraNodes.find((n) => n.id === selectedNodeId)
     : null;
@@ -780,6 +785,16 @@ export function FactoryBuilder() {
               onAdd={(type) => { setAddNodeType(type); setShowAddNode(true); }}
             />
           )}
+        </RibbonGroup>
+
+        <RibbonGroup label={t('Components')}>
+          <RibbonButton
+            icon={<Boxes size={26} color="#1F5FAD" />}
+            label={t('3D library')}
+            active={libraryOpen && viewMode === '3d'}
+            title={t('Machines, pipes, racks, fences and more to drag into the 3D view')}
+            onClick={() => { if (viewMode !== '3d') { setViewMode('3d'); setLibraryOpen(true); } else setLibraryOpen(!libraryOpen); }}
+          />
         </RibbonGroup>
 
         <RibbonGroup label={t('View')}>
@@ -910,6 +925,12 @@ export function FactoryBuilder() {
 
       {/* Workspace: outline (left) · graphics (centre) · properties (right) */}
       <div className="flex-1 flex min-h-0" style={{ gap: 0 }}>
+        {libraryOpen && viewMode === '3d' && (
+          <DockPanel title={t('3D library')} style={{ width: 268, flexShrink: 0, borderTop: 'none', borderLeft: 'none', borderBottom: 'none' }} bodyStyle={{ minHeight: 0 }}
+            actions={<button type="button" aria-label={t('Close library')} title={t('Close library')} onClick={() => setLibraryOpen(false)}><XIcon size={14} /></button>}>
+            <Suspense fallback={<p className="p-3 text-sm text-slate-600">{t('Loading components…')}</p>}><PartLibraryPanel /></Suspense>
+          </DockPanel>
+        )}
         <DockPanel title={t('Outline')} style={{ width: 230, flexShrink: 0, borderTop: 'none', borderLeft: 'none', borderBottom: 'none' }}>
           <ModelOutline
             onSelect={(id) => {
@@ -933,7 +954,7 @@ export function FactoryBuilder() {
                 </div>
               </div>
             }>
-              <Factory3DView />
+              <Factory3DView editable />
             </Suspense>
           ) : (
           <ReactFlow

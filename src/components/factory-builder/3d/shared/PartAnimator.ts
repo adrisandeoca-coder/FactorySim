@@ -7,8 +7,9 @@ import * as THREE from 'three';
 import { M } from './materials';
 import { HumanRig, lookFor } from './HumanRig';
 import { Walker } from './HumanBehaviour';
-import { pathLength, samplePolyline } from './Polyline';
-import { entryIsFree, mustWait, PartTracker, type FlowEvent, type Hop, type Rider } from './PartFlow';
+import { pathLength, roundCorners, samplePolyline } from './Polyline';
+import { buildAgv, buildForklift, paintCargo } from './Vehicles';
+import { entryIsFree, mustWait, PART_PITCH, PartTracker, type FlowEvent, type Hop, type Rider } from './PartFlow';
 import { productColorNum, type ProductRef } from '../../../../utils/productColors';
 
 export type CarrierKind = 'forklift' | 'agv' | 'person' | 'humanoid';
@@ -20,13 +21,16 @@ export type Lane =
 
 const BELT_SPEED = 1.2; // m/s on screen (replay time is compressed)
 const MAX_TOTES = 80;
-const LOAD_TIME = 0.5;
-/** Speed on screen and the free length each carrier needs, in metres */
-const CARRIERS: Record<CarrierKind, { speed: number; room: number }> = {
-  forklift: { speed: 2.4, room: 2.6 },
-  agv: { speed: 2.0, room: 1.6 },
-  person: { speed: 1.8, room: 1.0 },
-  humanoid: { speed: 1.6, room: 1.0 },
+const BELT_ACC = 3; // m/s²
+/** Parts grow out of and shrink into a machine over this length */
+const DOOR = 0.3;
+const LOAD_TIME = 1;
+/** Speed, acceleration and turning (rad/s) on screen, corner radius and the free length each carrier needs, in metres */
+const CARRIERS: Record<CarrierKind, { speed: number; acc: number; turn: number; corner: number; room: number }> = {
+  forklift: { speed: 2.6, acc: 2.2, turn: 2.6, corner: 0.5, room: 2.6 },
+  agv: { speed: 2.0, acc: 1.8, turn: 3, corner: 0.4, room: 1.6 },
+  person: { speed: 1.7, acc: 3.5, turn: 5, corner: 0.35, room: 1.0 },
+  humanoid: { speed: 1.5, acc: 3, turn: 4, corner: 0.35, room: 1.0 },
 };
 
 function part(g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, name?: string): THREE.Mesh {
@@ -36,119 +40,6 @@ function part(g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x:
   if (name) m.name = name;
   g.add(m);
   return m;
-}
-
-function buildForklift(color: number): THREE.Group {
-  const g = new THREE.Group();
-  const add = part;
-
-  const body = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, metalness: 0.3 });
-  const whl = M.rubber;
-  const chr = M.chrome;
-  const pal = M.pallet;
-
-  // Wheels (4)
-  for (const [wx, wz] of [[-0.15, -0.12], [0.15, -0.12], [-0.12, 0.18], [0.12, 0.18]] as [number, number][]) {
-    add(g, new THREE.CylinderGeometry(0.06, 0.06, 0.04, 12), whl, wx, 0.06, wz, 0, 0, Math.PI / 2);
-  }
-  // Body/chassis
-  add(g, new THREE.BoxGeometry(0.32, 0.14, 0.36), body, 0, 0.18, 0);
-  // Counterweight
-  add(g, new THREE.BoxGeometry(0.28, 0.18, 0.10), body, 0, 0.24, -0.18);
-  // Mast uprights
-  add(g, new THREE.BoxGeometry(0.03, 0.55, 0.03), chr, -0.11, 0.45, 0.20);
-  add(g, new THREE.BoxGeometry(0.03, 0.55, 0.03), chr, 0.11, 0.45, 0.20);
-  // Mast crossbar
-  add(g, new THREE.BoxGeometry(0.25, 0.03, 0.03), chr, 0, 0.65, 0.20);
-  // Forks
-  add(g, new THREE.BoxGeometry(0.05, 0.025, 0.30), chr, -0.07, 0.18, 0.33);
-  add(g, new THREE.BoxGeometry(0.05, 0.025, 0.30), chr, 0.07, 0.18, 0.33);
-  // Overhead guard
-  add(g, new THREE.BoxGeometry(0.34, 0.015, 0.30), body, 0, 0.72, 0);
-  // Guard posts
-  for (const [px, pz] of [[-0.16, -0.14], [0.16, -0.14], [-0.16, 0.14], [0.16, 0.14]] as [number, number][]) {
-    add(g, new THREE.CylinderGeometry(0.015, 0.015, 0.40, 6), body, px, 0.53, pz);
-  }
-  // Seat
-  add(g, new THREE.BoxGeometry(0.14, 0.06, 0.12), M.rubber, 0, 0.30, -0.04);
-  add(g, new THREE.BoxGeometry(0.14, 0.14, 0.02), M.rubber, 0, 0.38, -0.10);
-  // Steering wheel + column
-  add(g, new THREE.TorusGeometry(0.04, 0.008, 8, 16), M.darkChrome, 0, 0.42, 0.06, -0.4);
-  add(g, new THREE.CylinderGeometry(0.008, 0.008, 0.10, 6), M.darkChrome, 0, 0.38, 0.04, -0.4);
-
-  // Seated operator
-  add(g, new THREE.BoxGeometry(0.06, 0.06, 0.14), M.fabric, -0.04, 0.33, 0.03);
-  add(g, new THREE.BoxGeometry(0.06, 0.06, 0.14), M.fabric, 0.04, 0.33, 0.03);
-  add(g, new THREE.BoxGeometry(0.12, 0.16, 0.08), M.vest, 0, 0.45, -0.05);
-  add(g, new THREE.SphereGeometry(0.05, 10, 10), M.skin, 0, 0.58, -0.05);
-  add(g, new THREE.CylinderGeometry(0.06, 0.06, 0.01, 12), M.safety, 0, 0.62, -0.05);
-  add(g, new THREE.CylinderGeometry(0.05, 0.055, 0.04, 12), M.safety, 0, 0.65, -0.05);
-
-  const load = new THREE.Group();
-  load.name = 'cargo';
-  g.add(load);
-  // Pallet on forks — boards
-  for (let i = 0; i < 3; i++) {
-    add(load, new THREE.BoxGeometry(0.06, 0.015, 0.22), pal, -0.07 + i * 0.07, 0.20, 0.35);
-  }
-  // Pallet stringers
-  add(load, new THREE.BoxGeometry(0.20, 0.04, 0.04), pal, 0, 0.22, 0.28);
-  add(load, new THREE.BoxGeometry(0.20, 0.04, 0.04), pal, 0, 0.22, 0.42);
-
-  // Boxes on pallet
-  const pm = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.1, emissive: color, emissiveIntensity: 0.12 });
-  for (const [bx, bz] of [[-0.05, 0.30], [0.05, 0.30], [-0.05, 0.40], [0.05, 0.40]] as [number, number][]) {
-    add(load, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, bx, 0.28, bz);
-  }
-  add(load, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, -0.03, 0.35, 0.35);
-  add(load, new THREE.BoxGeometry(0.08, 0.07, 0.08), pm, 0.03, 0.35, 0.35);
-
-  // Scale up — forklifts should be significantly larger than operators
-  g.scale.setScalar(2.2);
-
-  return g;
-}
-
-function buildAGV(color: number): THREE.Group {
-  const g = new THREE.Group();
-  const add = part;
-
-  const agvBody = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.4, metalness: 0.5 });
-  const agvAccent = new THREE.MeshStandardMaterial({ color: 0x00aaff, roughness: 0.3, metalness: 0.3, emissive: 0x003366, emissiveIntensity: 0.4 });
-  const ledGlow = new THREE.MeshStandardMaterial({ color: 0x00ccff, roughness: 0.3, metalness: 0, emissive: 0x0088ff, emissiveIntensity: 1.0 });
-  const bumper = new THREE.MeshStandardMaterial({ color: 0xff6600, roughness: 0.7, metalness: 0 });
-
-  // Chassis
-  add(g, new THREE.BoxGeometry(0.50, 0.06, 0.36), agvBody, 0, 0.08, 0);
-  // Top plate
-  add(g, new THREE.BoxGeometry(0.46, 0.015, 0.32), M.darkChrome, 0, 0.12, 0);
-  // Bumper strips
-  add(g, new THREE.BoxGeometry(0.52, 0.025, 0.015), bumper, 0, 0.07, 0.19);
-  add(g, new THREE.BoxGeometry(0.52, 0.025, 0.015), bumper, 0, 0.07, -0.19);
-  // Wheels (4)
-  for (const [wx, wz] of [[-0.22, 0.12], [0.22, 0.12], [-0.22, -0.12], [0.22, -0.12]] as [number, number][]) {
-    add(g, new THREE.CylinderGeometry(0.04, 0.04, 0.025, 10), M.rubber, wx, 0.04, wz, 0, 0, Math.PI / 2);
-  }
-  // LiDAR dome
-  add(g, new THREE.CylinderGeometry(0.04, 0.04, 0.02, 12), M.bodyDark, 0, 0.14, 0);
-  add(g, new THREE.SphereGeometry(0.035, 12, 12), new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.2, metalness: 0.6, transparent: true, opacity: 0.7 }), 0, 0.16, 0);
-  add(g, new THREE.CylinderGeometry(0.038, 0.038, 0.006, 12), agvAccent, 0, 0.15, 0);
-  // Front sensors
-  add(g, new THREE.SphereGeometry(0.01, 8, 8), new THREE.MeshStandardMaterial({ color: 0x00ff66, roughness: 0.3, metalness: 0.1, emissive: 0x00ff44, emissiveIntensity: 1.5 }), -0.10, 0.07, 0.19);
-  add(g, new THREE.SphereGeometry(0.01, 8, 8), new THREE.MeshStandardMaterial({ color: 0x00ff66, roughness: 0.3, metalness: 0.1, emissive: 0x00ff44, emissiveIntensity: 1.5 }), 0.10, 0.07, 0.19);
-  // LED strips (sides)
-  add(g, new THREE.BoxGeometry(0.42, 0.006, 0.008), ledGlow, 0, 0.11, 0.17);
-  add(g, new THREE.BoxGeometry(0.42, 0.006, 0.008), ledGlow, 0, 0.11, -0.17);
-  // Product on top
-  const pm = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.1, emissive: color, emissiveIntensity: 0.12 });
-  add(g, new THREE.BoxGeometry(0.14, 0.10, 0.10), pm, 0, 0.18, 0, 0, 0, 0, 'cargo');
-
-  // Name wheels for rotation animation
-  const wheelFL = g.children.find((_, i) => i === 4) as THREE.Mesh;
-  if (wheelFL) wheelFL.name = 'agvWheel';
-
-  g.scale.setScalar(1.8);
-  return g;
 }
 
 function buildHumanoid(color: number): THREE.Group {
@@ -205,7 +96,7 @@ function buildHumanoid(color: number): THREE.Group {
   return g;
 }
 
-interface Tote extends Rider { mesh: THREE.Group; path: THREE.Vector3[]; total: number; s: number }
+interface Tote extends Rider { mesh: THREE.Group; path: THREE.Vector3[]; total: number; s: number; v: number }
 
 interface Carrier extends Rider {
   kind: CarrierKind;
@@ -214,7 +105,8 @@ interface Carrier extends Rider {
   path: THREE.Vector3[];
   total: number;
   s: number;
-  phase: 'parked' | 'out' | 'drop' | 'back';
+  v: number;
+  phase: 'parked' | 'lift' | 'out' | 'drop' | 'back';
   timer: number;
   next?: number; // colour of the part waiting to be moved
 }
@@ -253,7 +145,7 @@ export class PartAnimator {
 
   /** Lanes keyed `${sourceId}->${targetId}`. A connection without one hands parts over directly. */
   setLanes(lanes: Map<string, Lane>) {
-    this.lanes = lanes;
+    this.lanes = new Map([...lanes].map(([k, l]) => [k, { ...l, path: roundCorners(l.path, l.kind === 'belt' ? 0.4 : CARRIERS[l.kind].corner) }]));
     this.clear();
   }
 
@@ -269,7 +161,7 @@ export class PartAnimator {
     const key = `${h.from}->${h.to}`;
     const lane = this.lanes.get(key);
     if (!lane) return;
-    const color = productColorNum(h.productType ?? 'default', this.products);
+    const color = productColorNum(h.productType ?? (this.products.length === 1 ? this.products[0].name : 'default'), this.products);
     if (lane.kind === 'belt') { this.putOnBelt(lane.path, color); return; }
     let c = this.carriers.get(key);
     if (!c) this.carriers.set(key, c = this.addCarrier(lane.kind, lane.path, color));
@@ -286,7 +178,7 @@ export class PartAnimator {
     const [body, rim] = this.toteMats(color);
     (mesh.children[0] as THREE.Mesh).material = body;
     (mesh.children[1] as THREE.Mesh).material = rim;
-    const t: Tote = { mesh, path, total, s: 0, left: total, x: 0, z: 0, hx: 0, hz: 0 };
+    const t: Tote = { mesh, path, total, s: 0, v: BELT_SPEED * 0.4, left: total, x: 0, z: 0, hx: 0, hz: 0 };
     this.placeTote(t, 0);
     mesh.visible = true;
     this.totes.push(t);
@@ -321,15 +213,31 @@ export class PartAnimator {
     t.hx = Math.sin(heading); t.hz = Math.cos(heading);
     t.mesh.position.set(t.x, 0, t.z);
     t.mesh.rotation.y = heading;
+    const k = Math.min(1, s / DOOR, t.left / DOOR), size = 0.25 + 0.75 * k * (2 - k);
+    t.mesh.scale.set(size, 1, size);
+    t.mesh.children.forEach((c, i) => { c.scale.y = size; c.position.y = this.beltTop + (i ? 0.235 : 0.12) * size; });
+  }
+
+  /** Fastest speed that still lets this part stop behind the one in front. */
+  private safeSpeed(t: Tote, ahead: Tote[]): number {
+    let v = BELT_SPEED;
+    for (const o of ahead) {
+      const dx = o.x - t.x, dz = o.z - t.z, along = dx * t.hx + dz * t.hz;
+      if (along <= 0 || Math.abs(dx * t.hz - dz * t.hx) > 0.45) continue;
+      v = Math.min(v, Math.sqrt(2 * BELT_ACC * Math.max(0, Math.hypot(dx, dz) - PART_PITCH)) + 0.08);
+    }
+    return v;
   }
 
   private moveTotes(dt: number) {
     // Closest to its goal first: everyone else keeps clear of those
     this.totes.sort((a, b) => a.left - b.left);
-    const step = Math.min(0.2, BELT_SPEED * dt);
+    const tick = Math.min(0.1, dt);
     const stay: Tote[] = [];
     for (const t of this.totes) {
-      if (stay.some((o) => mustWait(t, o))) { stay.push(t); continue; }
+      if (stay.some((o) => mustWait(t, o))) { t.v = 0; stay.push(t); continue; }
+      t.v = Math.min(this.safeSpeed(t, stay), t.v + BELT_ACC * tick);
+      const step = t.v * tick;
       if (t.left <= step) { t.mesh.visible = false; this.spare.push(t.mesh); continue; } // into the machine
       this.placeTote(t, t.s + step);
       stay.push(t);
@@ -349,7 +257,7 @@ export class PartAnimator {
       mesh.add(rig.group);
       mesh.userData.walker = walker;
     } else {
-      mesh = kind === 'forklift' ? buildForklift(color) : kind === 'agv' ? buildAGV(color) : buildHumanoid(color);
+      mesh = kind === 'forklift' ? buildForklift(color) : kind === 'agv' ? buildAgv(color) : buildHumanoid(color);
     }
     mesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     mesh.userData.carrier = kind;
@@ -357,7 +265,12 @@ export class PartAnimator {
     const heading = samplePolyline(path, pathLength(path), 0, this.at);
     mesh.rotation.y = heading;
     mesh.position.set(this.at.x, 0, this.at.z);
-    return { kind, mesh, walker, path, total: pathLength(path), s: 0, phase: 'parked', timer: 0, x: this.at.x, z: this.at.z, hx: 0, hz: 1, left: 0 };
+    return { kind, mesh, walker, path, total: pathLength(path), s: 0, v: 0, phase: 'parked', timer: 0, x: this.at.x, z: this.at.z, hx: 0, hz: 1, left: 0 };
+  }
+
+  private paint(c: Carrier, color: number) {
+    if (c.walker) (c.walker.rig.carried.material as THREE.MeshStandardMaterial).color.setHex(color);
+    else paintCargo(c.mesh, color);
   }
 
   private load(c: Carrier, on: boolean) {
@@ -365,40 +278,68 @@ export class PartAnimator {
     if (cargo) cargo.visible = on;
   }
 
+  /** Forks up and down, wheels round: 0 = travel height, 1 = conveyor height */
+  private lift(c: Carrier, k: number) {
+    const forks = c.mesh.getObjectByName('forks'), mast = c.mesh.getObjectByName('mast');
+    const h = k * k * (3 - 2 * k) * (c.kind === 'agv' ? 0.1 : 0.72);
+    if (forks) forks.position.y = h;
+    if (mast) mast.position.y = h * 0.55;
+  }
+
   private moveCarriers(dt: number, elapsed: number) {
     const done: Carrier[] = [];
     for (const c of this.carriers.values()) {
-      const { speed, room } = CARRIERS[c.kind];
-      let went = 0;
+      const { speed, acc, turn, room } = CARRIERS[c.kind];
+      let went = 0, turned = 0;
       if (c.phase === 'parked') {
         this.load(c, false);
-        if (c.next !== undefined) { c.phase = 'out'; c.next = undefined; this.load(c, true); }
-      } else if (c.phase === 'drop') {
+        if (c.next !== undefined) { this.paint(c, c.next); c.phase = 'lift'; c.next = undefined; c.timer = LOAD_TIME; }
+      } else if (c.phase === 'lift' || c.phase === 'drop') {
+        // Forks go up to the load and back down with it (or the other way round)
         c.timer -= dt;
-        if (c.timer < LOAD_TIME / 2) this.load(c, false);
-        if (c.timer <= 0) c.phase = 'back';
+        const k = 1 - Math.max(0, c.timer) / LOAD_TIME;
+        this.lift(c, k < 0.5 ? k * 2 : 2 - k * 2);
+        this.load(c, c.phase === 'lift' ? k > 0.5 : k < 0.5);
+        if (c.timer <= 0) { c.phase = c.phase === 'lift' ? 'out' : 'back'; this.lift(c, 0); }
       } else {
         const dir = c.phase === 'out' ? 1 : -1;
-        const heading = samplePolyline(c.path, c.total, (c.s - dir * 1e-3) / c.total, this.at) + (dir < 0 ? Math.PI : 0);
-        // Turn first, then drive
+        const heading = samplePolyline(c.path, c.total, (c.s + dir * 0.05) / c.total, this.at) + (dir < 0 ? Math.PI : 0);
         const off = Math.atan2(Math.sin(heading - c.mesh.rotation.y), Math.cos(heading - c.mesh.rotation.y));
-        c.mesh.rotation.y += Math.sign(off) * Math.min(Math.abs(off), 5 * dt);
+        // Turns start and end softly
+        turned = Math.sign(off) * Math.min(Math.abs(off), Math.min(turn, 0.25 + Math.abs(off) * 6) * dt);
+        c.mesh.rotation.y += turned;
         c.hx = Math.sin(heading); c.hz = Math.cos(heading);
         const blocked = done.some((o) => {
           const dx = o.x - c.x, dz = o.z - c.z, d = Math.hypot(dx, dz);
           return d < (room + CARRIERS[o.kind].room) / 2 && dx * c.hx + dz * c.hz > 0;
         });
-        if (Math.abs(off) < 0.35 && !blocked) {
-          went = Math.min(speed * dt, dir > 0 ? c.total - c.s : c.s);
+        const rest = dir > 0 ? c.total - c.s : c.s;
+        // Speed up, slow down for the goal and for bends, stop to turn on the spot
+        const goal = blocked || Math.abs(off) > 0.6 ? 0 : Math.min(speed * (1 - Math.min(0.6, Math.abs(off))), Math.sqrt(2 * acc * rest) + 0.06);
+        c.v = goal < c.v ? Math.max(goal, c.v - acc * 2 * dt) : Math.min(goal, c.v + acc * dt);
+        went = blocked ? 0 : Math.min(c.v * dt, rest);
+        if (went > 0) {
           c.s += dir * went;
           samplePolyline(c.path, c.total, c.s / c.total, this.at);
           c.x = this.at.x; c.z = this.at.z;
           c.mesh.position.set(c.x, 0, c.z);
-          if (dir > 0 && c.s >= c.total) { c.phase = 'drop'; c.timer = LOAD_TIME; }
-          else if (dir < 0 && c.s <= 0) c.phase = 'parked';
+        }
+        if (rest - went < 1e-3) {
+          c.v = 0;
+          if (dir > 0) { c.phase = 'drop'; c.timer = LOAD_TIME; } else c.phase = 'parked';
         }
       }
-      const loaded = c.phase === 'out' || (c.phase === 'drop' && c.timer > LOAD_TIME / 2);
+      if (c.kind === 'forklift' || c.kind === 'agv') {
+        for (const w of c.mesh.children) {
+          if (!w.userData.radius) continue;
+          w.children[0].rotation.x += went / w.userData.radius;
+          if (w.userData.steers && dt > 0) {
+            const want = THREE.MathUtils.clamp((-turned / dt) * 0.45, -0.9, 0.9);
+            w.rotation.y += (want - w.rotation.y) * Math.min(1, dt * 6);
+          }
+        }
+      }
+      const loaded = c.phase === 'out' || (c.phase === 'lift' && c.timer < LOAD_TIME / 2) || (c.phase === 'drop' && c.timer > LOAD_TIME / 2);
       c.walker?.stride(went, Math.max(1e-3, dt), loaded);
       if (c.kind === 'humanoid') {
         const swing = went > 0 ? Math.sin(elapsed * 9) * 0.35 : 0;

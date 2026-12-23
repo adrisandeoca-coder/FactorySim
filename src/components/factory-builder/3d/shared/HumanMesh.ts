@@ -72,6 +72,14 @@ export class Sculpt {
     return this;
   }
 
+  /** Any geometry, moved into place */
+  shape(g: THREE.BufferGeometry, color: number, c: V3 = [0, 0, 0], rot: V3 = [0, 0, 0]) {
+    g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot))).translate(...c);
+    this.add([...g.attributes.position.array], g.index ? [...g.index.array] : [...Array(g.attributes.position.count).keys()], color);
+    g.dispose();
+    return this;
+  }
+
   box(c: V3, size: V3, color: number, rot: V3 = [0, 0, 0]) {
     const g = new THREE.BoxGeometry(...size).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot))).translate(...c);
     this.add([...g.attributes.position.array], [...g.index!.array], color);

@@ -105,6 +105,16 @@ export function ReplayController() {
     [updateFromReplayFrame, addReplayEvents]
   );
 
+  // Changing the layout mounts a new player: carry on where the old one was.
+  // Its counters are kept in the store, so starting from zero counted parts twice.
+  useEffect(() => {
+    const { isReplaying: running, replayTime } = useLiveSimulationStore.getState();
+    if (!running || !(replayTime > 0)) return;
+    replayTimeRef.current = replayTime;
+    const next = framesRef.current.findIndex((f) => f.time > replayTime);
+    lastFrameIdxRef.current = next < 0 ? framesRef.current.length : next;
+  }, []);
+
   useEffect(() => {
     if (isReplaying && !replayPaused) {
       lastTickRef.current = 0;

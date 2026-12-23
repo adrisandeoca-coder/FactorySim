@@ -12,6 +12,9 @@ import { M } from './shared/materials';
 import { PRODUCT_PALETTE } from '../../../utils/productColors';
 import { StationWorker, type HumanState } from './shared/HumanBehaviour';
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
+import { usePartLayer } from './parts/usePartLayer';
+import { usePartUi } from './parts/partStore';
+import { PartToolbar } from './parts/PartToolbar';
 import { DETAILED_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
@@ -1156,7 +1159,8 @@ function rebuildSurroundings(s: { scene: THREE.Scene; surroundings: THREE.Group 
   s.scene.add(s.surroundings);
 }
 
-export function Factory3DView() {
+/** `editable` (the builder): library components can be dropped, moved and deleted */
+export function Factory3DView({ editable = false }: { editable?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isPhone = useIsPhone();
   const [fabkitLoads, setFabkitLoads] = useState(0);
@@ -1233,9 +1237,11 @@ export function Factory3DView() {
 
   // ── Click handler ──────────────────────────────────────────────────────────
 
+  const ownsClickRef = useRef<() => boolean>(() => false);
   const handleClick = useCallback((e: MouseEvent) => {
     const s = sceneRef.current;
-    if (!s || !containerRef.current) return;
+    if (!s || !containerRef.current || ownsClickRef.current()) return;
+    usePartUi.getState().select(null);
     const rect = containerRef.current.getBoundingClientRect();
     s.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     s.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -2526,6 +2532,17 @@ export function Factory3DView() {
     };
   }, []); // init once
 
+  // ── Library components (pipes, racks, fences, …) ───────────────────────────
+  const partLayer = usePartLayer(() => sceneRef.current, SCALE, editable, (layer) => {
+    const s = sceneRef.current;
+    if (!s?.layoutInfo) return;
+    const taken = layer.taken();
+    if (!taken.length && !s.layoutInfo.taken?.length) return;
+    s.layoutInfo.taken = taken;
+    if (sceneryRef.current) rebuildSurroundings(s, true); // scenery makes room
+  });
+  ownsClickRef.current = partLayer.ownsClick;
+
   // ── Sync nodes & connections from model ────────────────────────────────────
 
   useEffect(() => {
@@ -3043,6 +3060,7 @@ export function Factory3DView() {
           yard: rb?.yard ? { x0: p.x + rb.yard.x0, x1: p.x + rb.yard.x1, z0: p.z + rb.yard.z0, z1: p.z + rb.yard.z1 } : undefined };
       }),
       routes: [...conveyorRoutes.values(), ...floorRoutes],
+      taken: partLayer.taken(),
     };
     rebuildSurroundings(s, sceneryRef.current);
     const el = containerRef.current;
@@ -3269,6 +3287,7 @@ export function Factory3DView() {
           </button>
         ))}
       </div>
+      {editable && <PartToolbar />}
       {isSimulating && (
         <div style={{
           position: 'absolute', top: 12, left: 12,

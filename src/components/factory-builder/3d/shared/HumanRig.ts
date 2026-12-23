@@ -45,6 +45,7 @@ export function lookFor(i: number): HumanLook {
 }
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
+const COMPONENT = new THREE.CylinderGeometry(0.035, 0.035, 0.07, 14);
 
 const MATS = new Map<string, THREE.MeshStandardMaterial>();
 function matOf(color: number, rough = 0.8, metal = 0): THREE.MeshStandardMaterial {
@@ -61,6 +62,10 @@ const L = {
   upperArm: 0.29, forearm: 0.26, hand: 0.17,
   shoulderW: 0.19, hipW: 0.095,
 };
+
+/** Length of two steps (m) for build 1, and the share of it that a foot is on the floor */
+export const STRIDE = 1.4;
+const STANCE = 0.58;
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -108,6 +113,8 @@ export class HumanRig {
   readonly ankle: [THREE.Object3D, THREE.Object3D] = [new THREE.Object3D(), new THREE.Object3D()];
   /** Box held between the hands while carrying (hidden otherwise). */
   readonly carried: THREE.Mesh;
+  /** Small component in the left hand between bin and machine (hidden otherwise). */
+  readonly component: THREE.Mesh;
   readonly s: number;               // build scale
   readonly hipHeight: number;
   private segMeshes = new Map<string, THREE.Mesh[]>();
@@ -180,6 +187,11 @@ export class HumanRig {
     this.carried.castShadow = true;
     this.carried.visible = false;
     g.add(this.carried);
+    this.component = new THREE.Mesh(COMPONENT, matOf(0xb9c1c8, 0.35, 0.6));
+    this.component.position.set(0.035 * s, -0.12 * s, 0.01);
+    this.component.castShadow = true;
+    this.component.visible = false;
+    this.wrist[0].add(this.component);
 
     g.traverse((o) => { (o as THREE.Mesh).raycast = () => {}; });
   }
@@ -281,30 +293,43 @@ export class HumanRig {
   }
 
   /**
-   * Walk cycle at phase `ph` (radians, 2π per stride pair). Legs swing with knee
-   * flexion in swing, arms counter-swing, pelvis bobs and rolls.
+   * Walk cycle at phase `ph` (radians, 2π per two steps of together STRIDE m).
+   * The foot on the floor moves back exactly as fast as the body moves
+   * forward, so it stays where it was put down; the other one swings past in
+   * an arc, heel first. Pelvis, trunk and arms follow the legs. `amount`
+   * blends from standing (0) to walking (1).
    */
   walk(ph: number, amount = 1, carrying = false) {
-    const A = 0.42 * amount;
+    const s = this.s, A = amount, half = (STRIDE * s * STANCE) / 2;
+    const feet = [0, 1].map((i) => {
+      const u = (((ph / (Math.PI * 2) + (i ? 0.5 : 0)) % 1) + 1) % 1;
+      if (u < STANCE) { // on the floor: heel strike, flat, heel off
+        const k = u / STANCE, off = Math.max(0, (k - 0.62) / 0.38), strike = Math.max(0, 1 - k / 0.16);
+        return { z: half * (1 - 2 * k), y: off * off * 0.085 + strike * 0.022, pitch: off * off * 0.62 - strike * 0.3 };
+      }
+      const k = (u - STANCE) / (1 - STANCE), e = k * k * (3 - 2 * k);
+      return { z: half * (2 * e - 1), y: 0.085 * (1 - k) ** 2 + 0.022 * k * k + 0.07 * Math.sin(k * Math.PI), pitch: 0.62 * (1 - k) ** 2 * (1 - k) - 0.3 * k * k };
+    });
+    const swing = Math.cos(ph - Math.PI * 0.05); // left foot in front at 1
+    this.pelvis.position.set(Math.sin(ph) * 0.018 * s * A, this.hipHeight - (0.028 + 0.025 * Math.cos(2 * ph)) * s * A, 0);
+    this.pelvis.rotation.set(0, swing * 0.1 * A, Math.sin(ph) * 0.03 * A);
+    this.spine.rotation.set((carrying ? -0.03 : 0.045) * A, -swing * 0.09 * A, -Math.sin(ph) * 0.025 * A);
+    this.chest.rotation.set(0, -swing * 0.12 * A, 0);
+    this.head.rotation.set(0, swing * 0.09 * A, 0);
+    this.group.updateMatrixWorld(true);
     for (let i = 0; i < 2; i++) {
-      const p = ph + (i === 0 ? 0 : Math.PI);
-      const swing = Math.sin(p);
-      this.hip[i].rotation.x = -swing * A;
-      // Knee bends in the swing phase (leg moving forward) and a little at heel strike
-      const kneeBend = Math.max(0, Math.cos(p)) * 0.95 * amount + 0.06;
-      this.knee[i].rotation.x = kneeBend;
-      this.ankle[i].rotation.x = -Math.max(0, -Math.sin(p)) * 0.25 * amount + kneeBend * -0.2;
+      const side = i === 0 ? -1 : 1, f = feet[i];
+      const foot = this.group.localToWorld(_v3.set(side * L.hipW * s * (1 - 0.3 * A), (L.ankle + f.y * A) * s, f.z * A));
+      twoBone(this.hip[i], this.knee[i], L.thigh * s, L.shin * s, foot, _v2.set(side * 0.06, 0, 1));
+      this.ankle[i].quaternion.copy(this.pelvis.quaternion).multiply(this.hip[i].quaternion).multiply(this.knee[i].quaternion).invert()
+        .multiply(_q.setFromAxisAngle(_v1.set(1, 0, 0), f.pitch * A));
       if (!carrying) {
-        const side = i === 0 ? -1 : 1;
-        this.shoulder[i].quaternion.setFromEuler(new THREE.Euler(swing * 0.45 * amount, 0, side * 0.07));
-        this.elbow[i].quaternion.setFromEuler(new THREE.Euler(-0.25 - Math.max(0, swing) * 0.35 * amount, 0, 0));
+        const back = (i === 0 ? 1 : -1) * swing; // against the leg on the same side
+        this.shoulder[i].quaternion.setFromEuler(new THREE.Euler(0.08 + back * 0.42 * A, 0, side * 0.08));
+        this.elbow[i].quaternion.setFromEuler(new THREE.Euler(-0.18 - (0.18 + Math.max(0, -back) * 0.4) * A, 0, 0));
+        this.wrist[i].rotation.set(0, 0, 0);
       }
     }
-    this.pelvis.position.y = this.hipHeight - 0.025 * this.s * amount + Math.abs(Math.cos(ph)) * 0.03 * this.s * amount;
-    this.pelvis.rotation.z = Math.sin(ph) * 0.04 * amount;
-    this.pelvis.rotation.y = Math.sin(ph) * 0.08 * amount;
-    this.chest.rotation.y = -Math.sin(ph) * 0.12 * amount;
-    this.spine.rotation.x = 0.04 * amount;
     if (carrying) this.holdBox();
   }
 

@@ -57,9 +57,11 @@ function splitX(x0: number, x1: number, holes: { x0: number; x1: number }[]): [n
 export interface LayoutInfo {
   nodes: LayoutNode[];
   routes: THREE.Vector3[][];
+  /** Places taken by library components: scenery keeps clear of them */
+  taken?: Rect[];
 }
 
-interface Rect { x0: number; x1: number; z0: number; z1: number }
+export interface Rect { x0: number; x1: number; z0: number; z1: number }
 
 const STAFFED = new Set(['station', 'assembly', 'inspection', 'disassembly', 'qcstation']);
 
@@ -554,6 +556,7 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
     workers.push(wg);
   });
 
+  rects.push(...(info.taken ?? []));
   if (opts.scenery) {
     const free = (r: Rect) => !rects.some((o) => overlaps(r, o));
     const place = (r: Rect) => { rects.push(r); };
