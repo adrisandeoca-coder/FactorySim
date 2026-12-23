@@ -47,7 +47,7 @@ const NAME_PATTERNS: NamePattern[] = [
   { match: /\b(press\b|stamp|punch|bend|forming)/i, modelKey: 'press' },
   { match: /\b(injection|mold)/i, modelKey: 'injection-molder' },
   { match: /\b(die.?cast)/i, modelKey: 'die-casting-machine' },
-  { match: /\b(3d.?print|additive|fdm)/i, modelKey: '3d-printer' },
+  { match: /\b(3d.?print|additive|fdm)/i, modelKey: 'printer-3d' },
 
   // QC / inspection / assembly
   { match: /\b(inspect|qc|quality|test|gauge)/i, modelKey: 'inspection-table' },

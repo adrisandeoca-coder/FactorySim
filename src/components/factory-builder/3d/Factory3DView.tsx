@@ -12,7 +12,7 @@ import { M } from './shared/materials';
 import { PRODUCT_PALETTE } from '../../../utils/productColors';
 import { StationWorker, type HumanState } from './shared/HumanBehaviour';
 import { buildRobotCell, type RobotCellController, type CellState, type RobotCellKind } from './machines/RobotCell';
-import { FABKIT_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
+import { DETAILED_BY_LIBRARY_ID, buildFabKit, isFabKitReady, loadFabKit, type FabKitMotion } from './machines/FabKitMachines';
 import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
 import { PartAnimator, type CarrierKind, type Lane } from './shared/PartAnimator';
@@ -1350,7 +1350,7 @@ export function Factory3DView() {
 
     // Factory floor — light neutral (CAE viewport style)
     const groundGeo = new THREE.PlaneGeometry(100, 100);
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, roughness: 0.9, metalness: 0.0 });
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0xbcc2c9, roughness: 0.85, metalness: 0.0 });
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -1361,7 +1361,7 @@ export function Factory3DView() {
     const grid = new THREE.GridHelper(100, 100, 0xa3aebb, 0xa3aebb);
     grid.position.y = 0.003;
     (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.45;
+    (grid.material as THREE.Material).opacity = 0.2;
     grid.name = '_grid';
     scene.add(grid);
 
@@ -2622,7 +2622,7 @@ export function Factory3DView() {
         // Create new — use library override or name-based variant for stations/buffers/merges
         let rack: RackWarehouse | null = null;
         let group: THREE.Group;
-        const fabkit = PEOPLE_TYPES.has(n.type) ? undefined : FABKIT_BY_LIBRARY_ID[n.libraryModelId || ''];
+        const fabkit = PEOPLE_TYPES.has(n.type) ? undefined : DETAILED_BY_LIBRARY_ID[n.libraryModelId || ''];
         const detailed = !!fabkit && isFabKitReady(fabkit) && !isRackNode(n);
         if (isRackNode(n)) {
           // Pallet racks from the element's layout (same geometry as the engine)

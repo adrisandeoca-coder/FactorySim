@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodyGeometry, humanMaterial, type BodyLook, type BodyPart } from './HumanMesh';
 
 /**
  * Articulated human at real size (1 unit = 1 m, about 1.75 m tall) for
@@ -19,30 +20,22 @@ import * as THREE from 'three';
  * reach the spine bends forward (and the knees give for low targets), which
  * is how operators lean over a fixture.
  *
- * Shapes are capsules and ellipsoids with skin, clothing, hair and shoes, so
- * the figure reads as a person at layout zoom, like the humans in
- * Process Simulate / Visual Components.
+ * The body is sculpted per joint in HumanMesh: work clothes, safety shoes,
+ * hands with fingers, a face, and helmets, vests, glasses or gloves by look.
  */
 
-export interface HumanLook {
-  shirt: number;
-  trousers: number;
-  skin: number;
-  hair: number;
-  hairStyle: 'short' | 'long' | 'bun';
-  shoes: number;
-  vest?: boolean;      // hi-vis vest over the shirt
-  glasses?: boolean;   // safety glasses
+export interface HumanLook extends BodyLook {
   build?: number;      // 0.92 … 1.08 height factor
 }
 
+const NAVY = 0x27364f, GREY = 0x4a5057, KHAKI = 0x7d7058, BOOT = 0x2b2622, GLOVE = 0x5b6670;
 const LOOKS: HumanLook[] = [
-  { shirt: 0x1f8a8a, trousers: 0x3b4a63, skin: 0xd9a77e, hair: 0x2b1d14, hairStyle: 'short', shoes: 0x2a2a2a },
-  { shirt: 0x7b3fa0, trousers: 0x2f3440, skin: 0xe8c3a0, hair: 0x6b4423, hairStyle: 'long', shoes: 0x3a3a3a },
-  { shirt: 0x2f62d0, trousers: 0x8a7a5c, skin: 0x8d5a3b, hair: 0x15100c, hairStyle: 'short', shoes: 0x2a2a2a },
-  { shirt: 0xc8452e, trousers: 0x3b4a63, skin: 0xf0cfb0, hair: 0xc9a25e, hairStyle: 'bun', shoes: 0x4a3a2a },
-  { shirt: 0x3e8e2e, trousers: 0x2f3440, skin: 0xc68e62, hair: 0x2b1d14, hairStyle: 'short', shoes: 0x2a2a2a, glasses: true },
-  { shirt: 0x5a6b7d, trousers: 0x2f3440, skin: 0xe0b896, hair: 0x4a3020, hairStyle: 'short', shoes: 0x2a2a2a, vest: true },
+  { shirt: 0x2f5d8c, trousers: NAVY, skin: 0xd9a77e, hair: 0x2b1d14, hairStyle: 'short', shoes: BOOT, helmet: 0xf3f4f4, gloves: GLOVE },
+  { shirt: 0x3c7f7c, trousers: 0x33383f, skin: 0xe8c3a0, hair: 0x6b4423, hairStyle: 'long', shoes: BOOT, glasses: true },
+  { shirt: 0x34495f, trousers: KHAKI, skin: 0x8d5a3b, hair: 0x15100c, hairStyle: 'short', shoes: BOOT, vest: true, helmet: 0xf2b300, gloves: 0x2d3135 },
+  { shirt: 0xb4472f, trousers: NAVY, skin: 0xf0cfb0, hair: 0xb98f4e, hairStyle: 'bun', shoes: 0x3b2f26, glasses: true },
+  { shirt: 0x66707a, trousers: 0x2f3440, skin: 0xc68e62, hair: 0x2b1d14, hairStyle: 'short', shoes: BOOT, beard: true, glasses: true, shortSleeves: true },
+  { shirt: 0x2c3e57, trousers: GREY, skin: 0xe0b896, hair: 0x4a3020, hairStyle: 'short', shoes: BOOT, vest: true, helmet: 0x2a66a0, beard: true },
 ];
 
 /** A look from a stable index (so the same station always gets the same person). */
@@ -51,11 +44,7 @@ export function lookFor(i: number): HumanLook {
   return { ...base, build: 0.94 + ((i * 37) % 13) / 100 };
 }
 
-// ── Shared geometry (unit shapes, scaled per part) ─────────────────────
-const CAPSULE = new THREE.CapsuleGeometry(0.5, 1, 6, 12);   // radius 0.5, straight part 1 → total 2
-const SPHERE = new THREE.SphereGeometry(0.5, 18, 12);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const HAIR_CAP = new THREE.SphereGeometry(0.5, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
 
 const MATS = new Map<string, THREE.MeshStandardMaterial>();
 function matOf(color: number, rough = 0.8, metal = 0): THREE.MeshStandardMaterial {
@@ -63,29 +52,6 @@ function matOf(color: number, rough = 0.8, metal = 0): THREE.MeshStandardMateria
   let m = MATS.get(k);
   if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); MATS.set(k, m); }
   return m;
-}
-const VEST_MAT = new THREE.MeshStandardMaterial({ color: 0xd8f028, roughness: 0.7, emissive: 0x2a3000, emissiveIntensity: 0.3 });
-const STRIPE_MAT = new THREE.MeshStandardMaterial({ color: 0xd8dde3, roughness: 0.3, metalness: 0.6 });
-const GLASS_MAT = new THREE.MeshStandardMaterial({ color: 0x1d2630, roughness: 0.2, metalness: 0.5 });
-
-/** Mesh helper: a capsule between local y = 0 and y = −len (a limb hanging from its joint). */
-function limb(parent: THREE.Object3D, len: number, r0: number, r1: number, m: THREE.Material) {
-  // Unit capsule is 2 tall and 1 wide; the slight overlap at both ends hides the joints
-  const r = (r0 + r1) / 2;
-  const mesh = new THREE.Mesh(CAPSULE, m);
-  mesh.scale.set(r * 2, (len + r * 0.6) / 2, r * 2);
-  mesh.position.y = -len / 2;
-  mesh.castShadow = true;
-  parent.add(mesh);
-  return mesh;
-}
-function blob(parent: THREE.Object3D, m: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, geo: THREE.BufferGeometry = SPHERE) {
-  const mesh = new THREE.Mesh(geo, m);
-  mesh.position.set(x, y, z);
-  mesh.scale.set(sx, sy, sz);
-  mesh.castShadow = true;
-  parent.add(mesh);
-  return mesh;
 }
 
 // Segment lengths (m) for a 1.75 m person; scaled by build
@@ -150,84 +116,62 @@ export class HumanRig {
     const s = (this.s = look.build ?? 1);
     const g = this.group;
     g.name = 'human';
-    const skin = matOf(look.skin, 0.75);
-    const shirt = matOf(look.shirt, 0.85);
-    const trousers = matOf(look.trousers, 0.9);
-    const shoes = matOf(look.shoes, 0.6);
-    const hair = matOf(look.hair, 0.9);
+    const geo = bodyGeometry(look, s);
+    const put = (name: BodyPart, joint: THREE.Object3D) => {
+      const mesh = new THREE.Mesh(geo[name], humanMaterial);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      joint.add(mesh);
+      this.seg(name, mesh);
+    };
 
     this.hipHeight = (L.thigh + L.shin + L.ankle) * s;
     g.add(this.pelvis);
     this.pelvis.position.y = this.hipHeight;
-    // Pelvis / hips
-    this.seg('pelvis', blob(this.pelvis, trousers, 0, 0.02 * s, 0, 0.34 * s, 0.2 * s, 0.22 * s));
+    put('pelvis', this.pelvis);
 
     // ── Legs ──
-    for (let i = 0; i < 2; i++) {
+    for (const i of [0, 1] as const) {
       const side = i === 0 ? -1 : 1;
       const hip = this.hip[i], knee = this.knee[i], ankle = this.ankle[i];
       hip.position.set(side * L.hipW * s, -0.02 * s, 0);
       this.pelvis.add(hip);
-      this.seg(`thigh${i}`, limb(hip, L.thigh * s, 0.09 * s, 0.072 * s, trousers));
+      put(`thigh${i}`, hip);
       knee.position.y = -L.thigh * s;
       hip.add(knee);
-      this.seg(`shin${i}`, limb(knee, L.shin * s, 0.066 * s, 0.05 * s, trousers));
+      put(`shin${i}`, knee);
       ankle.position.y = -L.shin * s;
       knee.add(ankle);
-      // Shoe: rounded box, toe forward (+Z)
-      blob(ankle, shoes, 0, -0.045 * s, 0.045 * s, 0.1 * s, 0.075 * s, 0.26 * s);
+      put(`foot${i}`, ankle);
     }
 
-    // ── Torso ──
+    // ── Trunk and head ──
     this.pelvis.add(this.spine);
     this.spine.position.y = 0.06 * s;
-    this.seg('spine', blob(this.spine, shirt, 0, L.spine * 0.55 * s, 0, 0.3 * s, L.spine * 0.62 * s, 0.2 * s, CAPSULE));
+    put('spine', this.spine);
     this.spine.add(this.chest);
     this.chest.position.y = L.spine * s;
-    this.seg('chest', blob(this.chest, shirt, 0, L.chest * 0.5 * s, 0.005 * s, 0.37 * s, L.chest * 0.56 * s, 0.23 * s, CAPSULE));
-    blob(this.chest, shirt, 0, L.chest * 0.78 * s, 0, 0.17 * s, 0.2 * s, 0.19 * s, CAPSULE).rotation.z = Math.PI / 2;  // shoulder girdle
-    if (look.vest) {
-      blob(this.chest, VEST_MAT, 0, L.chest * 0.38 * s, 0.008 * s, 0.415 * s, L.chest * 1.15 * s, 0.245 * s);
-      blob(this.spine, VEST_MAT, 0, L.spine * 0.8 * s, 0, 0.325 * s, L.spine * 0.7 * s, 0.215 * s);
-      for (const y of [0.05, 0.13]) blob(this.chest, STRIPE_MAT, 0, y * s, 0.02 * s, 0.42 * s, 0.025 * s, 0.25 * s);
-    }
-
-    // ── Neck and head ──
+    put('chest', this.chest);
     this.chest.add(this.neck);
     this.neck.position.y = L.chest * s;
-    blob(this.neck, skin, 0, L.neck * 0.5 * s, 0, 0.1 * s, L.neck * 1.6 * s, 0.1 * s);
     this.neck.add(this.head);
     this.head.position.y = L.neck * s;
     this.head.rotation.order = 'YXZ';   // yaw then pitch: no sideways tilt when looking down and aside
-    blob(this.head, skin, 0, 0.115 * s, 0.01 * s, 0.19 * s, 0.235 * s, 0.215 * s);                 // skull + face
-    blob(this.head, skin, 0, 0.1 * s, 0.11 * s, 0.035 * s, 0.05 * s, 0.04 * s);                    // nose
-    blob(this.head, skin, -0.095 * s, 0.11 * s, 0, 0.03 * s, 0.055 * s, 0.035 * s);               // ears
-    blob(this.head, skin, 0.095 * s, 0.11 * s, 0, 0.03 * s, 0.055 * s, 0.035 * s);
-    blob(this.head, hair, 0, 0.135 * s, -0.005 * s, 0.205 * s, 0.25 * s, 0.23 * s, HAIR_CAP);       // hair cap
-    if (look.hairStyle === 'long') {
-      blob(this.head, hair, 0, 0.04 * s, -0.07 * s, 0.2 * s, 0.26 * s, 0.1 * s);
-    } else if (look.hairStyle === 'bun') {
-      blob(this.head, hair, 0, 0.2 * s, -0.1 * s, 0.09 * s, 0.09 * s, 0.09 * s);
-    }
-    if (look.glasses) blob(this.head, GLASS_MAT, 0, 0.13 * s, 0.1 * s, 0.17 * s, 0.035 * s, 0.03 * s, BOX);
+    put('head', this.head);
 
     // ── Arms ──
-    for (let i = 0; i < 2; i++) {
+    for (const i of [0, 1] as const) {
       const side = i === 0 ? -1 : 1;
       const sh = this.shoulder[i], el = this.elbow[i], wr = this.wrist[i];
-      sh.position.set(side * L.shoulderW * s, L.chest * 0.82 * s, 0);
+      sh.position.set(side * L.shoulderW * (look.hairStyle === 'short' ? 1 : 0.94) * s, L.chest * 0.76 * s, 0);
       this.chest.add(sh);
-      blob(sh, shirt, 0, -0.025 * s, 0, 0.1 * s, 0.1 * s, 0.1 * s);                               // deltoid
-      this.seg(`upperArm${i}`, limb(sh, L.upperArm * s, 0.055 * s, 0.047 * s, shirt));
+      put(`upperArm${i}`, sh);
       el.position.y = -L.upperArm * s;
       sh.add(el);
-      this.seg(`forearm${i}`, limb(el, L.forearm * s, 0.044 * s, 0.036 * s, skin));
+      put(`forearm${i}`, el);
       wr.position.y = -L.forearm * s;
       el.add(wr);
-      // Hand: palm + fingers block + thumb
-      blob(wr, skin, 0, -0.05 * s, 0, 0.05 * s, 0.1 * s, 0.085 * s);
-      blob(wr, skin, 0, -0.11 * s, 0.005 * s, 0.045 * s, 0.07 * s, 0.075 * s);
-      blob(wr, skin, -side * 0.0 * s, -0.04 * s, 0.045 * s, 0.03 * s, 0.06 * s, 0.03 * s);
+      put(`hand${i}`, wr);
     }
 
     // Carried box (manual transport)
@@ -277,7 +221,7 @@ export class HumanRig {
     _m.copy(this.group.matrixWorld).invert();
     const t = _v1.copy(target).applyMatrix4(_m);
     const s = this.s;
-    const shoulderUp = (0.06 + L.spine + L.chest * 0.82) * s; // pelvis → shoulder line
+    const shoulderUp = (0.06 + L.spine + L.chest * 0.76) * s; // pelvis → shoulder line
     const reach = this.reach * 0.9;
     let bend = 0, squat = 0;
     for (let k = 0; k <= 24; k++) {
