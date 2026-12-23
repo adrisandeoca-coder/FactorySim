@@ -12,6 +12,22 @@ import { quantize, prune, dedup } from '@gltf-transform/functions';
 const MATS = { paint: [0, 0.55], metal: [0.7, 0.42], glass: [0, 0.1], glow: [0, 0.5] };
 export const LOOP = 6;
 
+/**
+ * Machines do not start or stop at once: each move between two keys speeds up
+ * and slows down (zero speed and acceleration at both ends). `even` keeps a
+ * constant speed, for cutting strokes and turning parts.
+ */
+function eased(keys, even) {
+  if (even) return keys;
+  const out = [keys[0]];
+  for (let i = 1; i < keys.length; i++) {
+    const a = keys[i - 1], b = keys[i], far = Math.max(...b.slice(1).map((v, k) => Math.abs(v - a[k + 1])));
+    if (far > 1e-6) for (let k = 1; k < 8; k++) { const t = k / 8, e = t * t * t * (t * (t * 6 - 15) + 10); out.push(b.map((v, n) => a[n] + (v - a[n]) * (n ? e : t))); }
+    out.push(b);
+  }
+  return out;
+}
+
 /** Box with a small bevel that shades like a radius: 24 vertices only. */
 function bevelBox(w, h, d, b) {
   const s = [w / 2, h / 2, d / 2], P = [], N = [], I = [], id = {};
@@ -72,9 +88,13 @@ class Part {
   }
   part(name, pos = [0, 0, 0]) { const p = new Part(name, this, pos); this.kids.push(p); return p; }
   /** keys: [time, dx, dy, dz] from the rest position */
-  slide(...keys) { this.tracks.push({ path: 'translation', keys: keys.map(([t, x, y, z]) => [t, this.pos[0] + x, this.pos[1] + y, this.pos[2] + z]) }); return this; }
+  slide(...keys) { return this.move(keys, false); }
+  slideEven(...keys) { return this.move(keys, true); }
+  move(keys, even) { this.tracks.push({ path: 'translation', keys: eased(keys, even).map(([t, x, y, z]) => [t, this.pos[0] + x, this.pos[1] + y, this.pos[2] + z]) }); return this; }
   /** keys: [time, degrees]; long turns are split so that they keep their direction */
-  turn(axis, ...keys) {
+  turn(axis, ...keys) { return this.rotate(axis, eased(keys, false)); }
+  turnEven(axis, ...keys) { return this.rotate(axis, keys); }
+  rotate(axis, keys) {
     const ax = new THREE.Vector3(...axis), out = [];
     keys.forEach(([t, a], i) => {
       if (i) { const [t0, a0] = keys[i - 1], n = Math.ceil(Math.abs(a - a0) / 90); for (let k = 1; k < n; k++) out.push([t0 + (t - t0) * k / n, a0 + (a - a0) * k / n]); }

@@ -53,7 +53,7 @@ function laserCutter() {
   const cols = 5, step = T / (cols * 2);
   const gx = [], hz = [];
   for (const i of range(cols)) { const x = i * 0.44, a = i % 2 ? 0.86 : 0, b = i % 2 ? 0 : 0.86; gx.push([i * step * 1.6, x, 0, 0], [(i + 0.8) * step * 1.6, x, 0, 0]); hz.push([i * step * 1.6, 0, 0, a], [(i + 0.8) * step * 1.6, 0, 0, b]); }
-  gantry.slide(...gx, [T, 0, 0, 0]); head.slide(...hz, [T, 0, 0, 0]);
+  gantry.slide(...gx, [T, 0, 0, 0]); head.slideEven(...hz, [T, 0, 0, 0]);
   // laser source, chiller and panel
   m.box('paint', LIGHT, [0.55, 1.55, 1.0], [-2.32, 0.85, -0.5]).box('paint', BLUE, [0.56, 0.08, 1.01], [-2.32, 1.5, -0.5]).box('paint', DARK, [0.5, 0.95, 0.75], [-2.32, 0.52, 0.45]);
   louvre(m, 0x8d9396, [0.42, 0.6], [-2.32, 0.55, 0.83], 9); m.cyl('paint', BLACK, 0.2, 0.03, [-2.32, 1.01, 0.45]).ring('metal', STEEL, 0.2, 0.012, [-2.32, 1.03, 0.45]);
@@ -159,7 +159,9 @@ function dieCaster() {
   boom.turn([0, 1, 0], [0, 0], [0.7, 0], [1.3, swing], [2.0, swing], [2.8, 0], [T, 0]);
   const rod = boom.part('LadleRod', [dir[0] * R0, 0, dir[1] * R0]);
   rod.box('paint', 0x2d3135, [0.16, 0.18, 0.16], [0, 0.03, 0]).cyl('metal', CHROME, 0.025, 1.0, [0, 0.0, 0], 'y', { seg: 12 });
-  rod.lathe('metal', 0x7b7068, [[0.02, -0.1], [0.08, -0.08], [0.11, 0.02], [0.095, 0.02], [0.07, -0.06], [0.0, -0.07]], [0, -0.52, 0], undefined, 18).cyl('glow', 0xff8a2a, 0.088, 0.008, [0, -0.515, 0], 'y', { seg: 18 });
+  const ladle = rod.part('Ladle', [0, -0.52, 0]); // tips over the pouring hole
+  ladle.lathe('metal', 0x7b7068, [[0.02, -0.1], [0.08, -0.08], [0.11, 0.02], [0.095, 0.02], [0.07, -0.06], [0.0, -0.07]], [0, 0, 0], undefined, 18).cyl('glow', 0xff8a2a, 0.088, 0.008, [0, 0.005, 0], 'y', { seg: 18 });
+  ladle.turn([0, 0, 1], [0, 0], [1.35, 0], [1.7, 62], [1.95, 62], [2.2, 0], [T, 0]);
   const ext = R1 - R0;
   rod.slide([0, 0, -0.42, 0], [0.4, 0, 0.1, 0], [0.7, 0, 0.1, 0], [1.3, dir[0] * ext, 0.1, dir[1] * ext], [2.0, dir[0] * ext, 0.1, dir[1] * ext], [2.8, 0, 0.1, 0], [5.2, 0, 0.1, 0], [T, 0, -0.42, 0]);
   // die spray, back guard and gate, cabinet
@@ -212,7 +214,7 @@ function paintBooth() {
   pc.box('paint', ORANGE, [0.72, 0.9, 0.05], [0, -0.85, 0], undefined, 0.015).box('paint', 0xc25616, [0.5, 0.6, 0.03], [0, -0.83, 0.03]).box('paint', 0xc25616, [0.5, 0.6, 0.03], [0, -0.83, -0.03]);
   for (const x of [-0.345, 0.345]) pc.box('paint', ORANGE, [0.03, 0.9, 0.14], [x, -0.85, 0]);
   tr.slide([0, -1.35, 0, 0], [1.1, 0, 0, 0], [4.9, 0, 0, 0], [T, -1.35, 0, 0]);
-  pc.turn([0, 1, 0], [0, 0], [1.2, 0], [4.8, 360], [T, 360]);
+  pc.turnEven([0, 1, 0], [0, 0], [1.2, 0], [4.8, 360], [T, 360]);
   // reciprocator with three guns
   m.box('paint', 0x2d3135, [0.3, 0.16, 0.34], [0.95, 0.2, 0.7]).box('metal', 0x6d747a, [0.12, 2.0, 0.12], [0.95, 1.2, 0.75]).box('metal', CHROME, [0.03, 1.95, 0.03], [0.88, 1.2, 0.72]);
   const rc = m.part('Reciprocator', [0.95, 1.0, 0.7]);
@@ -295,7 +297,7 @@ function printer3d() { // laser powder-bed machine with filter unit
   const L = m.part('LaserSpot', [-0.31, 0.975, -0.16]);
   L.cyl('glow', 0xfff0c0, 0.012, 0.012, [0, 0, 0], 'y', { seg: 10 }).cyl('glass', 0xffc46a, 0.03, 0.02, [0, 0.008, 0], 'y', { r2: 0.008, seg: 10 });
   const path_ = []; let t = 2.2; for (const i of range(3)) for (const j of range(3)) { const jj = i % 2 ? 2 - j : j; for (const [a, b] of [[-0.03, -0.03], [0.03, -0.03], [0.03, 0.03], [-0.03, 0.03]]) { path_.push([t, i * 0.14 + a, 0, jj * 0.14 + b]); t += 0.1; } }
-  L.slide([0, 0, -0.05, 0], [2.1, 0, -0.05, 0], ...path_, [5.85, 0, -0.05, 0], [T, 0, -0.05, 0]);
+  L.slideEven([0, 0, -0.05, 0], [2.1, 0, -0.05, 0], ...path_, [5.85, 0, -0.05, 0], [T, 0, -0.05, 0]);
   // door with amber window, glove ports, handle
   for (const y of [0.98, 1.56]) m.box('paint', 0x2d3135, [0.96, 0.07, 0.05], [-0.17, y, 0.55]);
   for (const x of [-0.615, 0.275]) m.box('paint', 0x2d3135, [0.07, 0.62, 0.05], [x, 1.27, 0.55]);

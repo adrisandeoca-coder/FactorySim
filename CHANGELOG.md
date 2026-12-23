@@ -12,7 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New people** — sculpted work clothes, faces, hands with fingers, helmets, vests, glasses and gloves. One mesh per joint with a shared material, so each person also takes fewer draw calls.
 - **New factory hall** — concrete floor with joints, clad walls with windows, gates, doors, cable trays and pipes, a crane beam, a walkway and crossing, a glazed office, a team board, cabinets and tools.
 
+- **Life-size forklift and AGV** carry the parts, with turning and steering wheels, lifting forks and a driver.
+
+### Changed
+- **Smoother motion** — machines, parts, vehicles and people speed up and slow down instead of starting and stopping at once. Parts turn through conveyor corners and queue softly.
+- **People** walk without sliding feet, fetch components, use the operator panel, and wait in different poses. At high replay speed they follow what their station mostly does instead of twitching.
+
 ### Fixed
+- Switching between *3D only* and *3D + results* during a replay restarted its clock but kept the counters, so output per hour was far too high.
+- Walkers and vehicles kept the colour of the first part they carried.
 - Stations named *3D Print* or *Additive* now get the 3D printer (the name pointed to a model that does not exist).
 
 ## [1.3.0] - 2026-10-26

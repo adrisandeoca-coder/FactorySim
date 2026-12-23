@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 /** Total length of a polyline. */
 export function pathLength(path: THREE.Vector3[]): number {
@@ -21,4 +21,21 @@ export function samplePolyline(path: THREE.Vector3[], total: number, t: number, 
   }
   out.copy(path[path.length - 1]);
   return 0;
+}
+
+/** The same path with its corners rounded (radius r, less where a leg is short), so that movers turn instead of snapping. */
+export function roundCorners(path: THREE.Vector3[], r: number): THREE.Vector3[] {
+  const out = [path[0]];
+  for (let i = 1; i + 1 < path.length; i++) {
+    const p = path[i], a = path[i - 1].clone().sub(p), b = path[i + 1].clone().sub(p);
+    const la = a.length(), lb = b.length(), d = Math.min(r, la * 0.49, lb * 0.49);
+    if (d < 0.02 || Math.abs(a.dot(b) / (la * lb)) > 0.999) { out.push(p); continue; }
+    a.multiplyScalar(d / la); b.multiplyScalar(d / lb);
+    for (let k = 0; k <= 10; k++) {
+      const t = k / 10;
+      out.push(p.clone().addScaledVector(a, (1 - t) ** 2).addScaledVector(b, t ** 2));
+    }
+  }
+  if (path.length > 1) out.push(path[path.length - 1]);
+  return out;
 }

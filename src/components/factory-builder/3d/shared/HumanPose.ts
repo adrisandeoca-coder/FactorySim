@@ -6,6 +6,7 @@ export function posedHuman(look: HumanLook, pose: { left?: [number, number, numb
   const rig = new HumanRig(look);
   const v = (p: [number, number, number]) => new THREE.Vector3(...p);
   rig.group.remove(rig.carried);
+  rig.wrist[0].remove(rig.component);
   rig.rest();
   rig.applyLean(pose.bend ?? 0, 0);
   rig.pelvis.position.y -= 0.012; // knees not locked
