@@ -176,6 +176,20 @@ export interface LayoutData {
   backgroundOffsetY?: number;
   backgroundLocked?: boolean;
   gridSize?: number;
+  /** Components from the 3D library standing in the hall. They never change results. */
+  parts?: PlacedPart[];
+}
+
+/** One library component in the 3D view; metres and degrees */
+export interface PlacedPart {
+  id: string;
+  /** Id in the component library (3d/parts/catalog) */
+  part: string;
+  x: number;
+  z: number;
+  /** Height above the floor */
+  h: number;
+  rot: number;
 }
 
 // Simulation Types

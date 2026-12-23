@@ -57,6 +57,15 @@ function withoutScripts(v: unknown): unknown {
 export const hasScripts = (model: FactoryModel): boolean => (model.scripts?.length ?? 0) > 0;
 
 /** Checks a model from outside the app and returns a clean copy. Throws a readable error. */
+const MAX_PARTS = 3000;
+/** Library components of the 3D view: only well-formed ones, with numbers in range */
+function cleanParts(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  const num = (v: unknown, max: number) => (typeof v === 'number' && Math.abs(v) <= max ? v : 0);
+  return raw.slice(0, MAX_PARTS).filter(isRec).filter((p) => typeof p.id === 'string' && typeof p.part === 'string')
+    .map((p) => ({ id: p.id, part: p.part, x: num(p.x, 5000), z: num(p.z, 5000), h: num(p.h, 100), rot: num(p.rot, 3600) }));
+}
+
 export function cleanModel(raw: unknown): FactoryModel {
   if (!isRec(raw)) throw new Error('This link does not contain a model.');
   const src = withoutScripts(raw) as Rec;
@@ -104,7 +113,7 @@ export function cleanModel(raw: unknown): FactoryModel {
     products: list('products', MAX_NODES).map((p) => named(p, 'Product')),
     resources: list('resources', MAX_NODES).map((r) => named(r, 'Resource')),
     orders: list('orders', MAX_CONNECTIONS),
-    layout: isRec(src.layout) ? src.layout : { width: 1200, height: 800, gridSize: 20 },
+    layout: isRec(src.layout) ? { ...src.layout, ...(src.layout.parts === undefined ? {} : { parts: cleanParts(src.layout.parts) }) } : { width: 1200, height: 800, gridSize: 20 },
   } as unknown as FactoryModel;
 }
 

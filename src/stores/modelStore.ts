@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { WAREHOUSE_DEFAULTS } from '../utils/warehouseDefaults';
-import type { FactoryModel, Station, Buffer, Connection, Product, Resource, Template, ExtraNodeEntry, ExtraNodeData, NodeType, Order, LayoutData, TransportWaypoint, TransportLane } from '../types';
+import type { FactoryModel, Station, Buffer, Connection, Product, Resource, Template, ExtraNodeEntry, ExtraNodeData, NodeType, Order, LayoutData, PlacedPart, TransportWaypoint, TransportLane } from '../types';
 import { v4 as uuidv4 } from 'uuid';
 import { autoLayout } from '../services/autoLayout';
 import { autoAssignLibraryModels } from '../services/modelAutoAssign';
@@ -93,6 +93,11 @@ interface ModelState {
   // Actions - Background Image
   setBackgroundImage: (image: string | undefined) => void;
   setBackgroundSettings: (settings: Partial<Pick<LayoutData, 'backgroundOpacity' | 'backgroundScale' | 'backgroundOffsetX' | 'backgroundOffsetY' | 'backgroundLocked'>>) => void;
+
+  // Actions - 3D library components
+  addPart: (part: Omit<PlacedPart, 'id'>) => string;
+  updatePart: (id: string, updates: Partial<Omit<PlacedPart, 'id'>>) => void;
+  removePart: (id: string) => void;
 
   // Actions - Transport Network
   addWaypoint: (waypoint: TransportWaypoint) => void;
@@ -780,6 +785,22 @@ export const useModelStore = create<ModelState>((set, get) => ({
         layout: { ...state.model.layout, ...settings },
       },
     }));
+    debouncedSaveToHistory(() => get().saveToHistory());
+  },
+
+  // 3D library components
+  addPart: (part) => {
+    const id = uuidv4();
+    set((s) => ({ model: { ...s.model, layout: { ...s.model.layout, parts: [...(s.model.layout.parts ?? []), { ...part, id }] } } }));
+    debouncedSaveToHistory(() => get().saveToHistory());
+    return id;
+  },
+  updatePart: (id, updates) => {
+    set((s) => ({ model: { ...s.model, layout: { ...s.model.layout, parts: (s.model.layout.parts ?? []).map((p) => (p.id === id ? { ...p, ...updates } : p)) } } }));
+    debouncedSaveToHistory(() => get().saveToHistory());
+  },
+  removePart: (id) => {
+    set((s) => ({ model: { ...s.model, layout: { ...s.model.layout, parts: (s.model.layout.parts ?? []).filter((p) => p.id !== id) } } }));
     debouncedSaveToHistory(() => get().saveToHistory());
   },
 
