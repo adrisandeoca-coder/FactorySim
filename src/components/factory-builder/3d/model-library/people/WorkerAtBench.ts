@@ -1,18 +1,13 @@
 import * as THREE from 'three';
 import { box, cyl, sph } from '../../shared/helpers';
-import { M, mat } from '../../shared/materials';
+import { mat } from '../../shared/materials';
+import { lookFor } from '../../shared/HumanRig';
+import { posedHuman } from '../../shared/HumanPose';
 
 export function buildWorkerAtBench(): THREE.Group {
   const g = new THREE.Group();
 
   // ── Materials ──
-  const skinMat = M.skin;
-  const vestYellow = mat(0xccdd00, 0.0, 0.7);
-  const vestStripe = mat(0xdddddd, 0.1, 0.6);
-  const pantsMat = mat(0x2a3050, 0.0, 0.85);
-  const bootMat = mat(0x1a1a1a, 0.1, 0.9);
-  const hardHatYellow = mat(0xf0d000, 0.1, 0.5);
-  const glassesMat = mat(0x222222, 0.3, 0.4);
   const steelFrame = mat(0x4a5060, 0.75, 0.35);
   const woodTop = mat(0xb08050, 0.0, 0.8);
   const binBlue = mat(0x2255aa, 0.1, 0.6);
@@ -25,60 +20,11 @@ export function buildWorkerAtBench(): THREE.Group {
   const pX = 0;
   const pZ = 0.3;
 
-  // ── Legs ──
-  const legH = 0.45;
-  const legR = 0.045;
-  g.add(cyl(legR, legR, legH, 8, pantsMat, pX - 0.08, legH / 2, pZ));
-  g.add(cyl(legR, legR, legH, 8, pantsMat, pX + 0.08, legH / 2, pZ));
-
-  // ── Boots ──
-  g.add(box(0.09, 0.06, 0.14, bootMat, pX - 0.08, 0.03, pZ + 0.02));
-  g.add(box(0.09, 0.06, 0.14, bootMat, pX + 0.08, 0.03, pZ + 0.02));
-  // Steel toe caps
-  g.add(box(0.07, 0.04, 0.03, steelFrame, pX - 0.08, 0.04, pZ + 0.08));
-  g.add(box(0.07, 0.04, 0.03, steelFrame, pX + 0.08, 0.04, pZ + 0.08));
-
-  // ── Torso ──
-  const torsoY = legH + 0.2;
-  g.add(box(0.28, 0.36, 0.16, pantsMat, pX, torsoY, pZ));
-
-  // ── Hi-vis vest overlay ──
-  g.add(box(0.30, 0.30, 0.17, vestYellow, pX, torsoY + 0.03, pZ));
-  // Reflective stripes on vest
-  g.add(box(0.31, 0.02, 0.175, vestStripe, pX, torsoY + 0.1, pZ));
-  g.add(box(0.31, 0.02, 0.175, vestStripe, pX, torsoY - 0.05, pZ));
-  // Vertical vest stripes (front)
-  g.add(box(0.02, 0.30, 0.005, vestStripe, pX - 0.08, torsoY + 0.03, pZ - 0.088));
-  g.add(box(0.02, 0.30, 0.005, vestStripe, pX + 0.08, torsoY + 0.03, pZ - 0.088));
-
-  // ── Arms ──
-  const armLen = 0.32;
-  const armR = 0.035;
-  // Left arm hanging down
-  g.add(cyl(armR, armR, armLen, 8, skinMat, pX - 0.18, torsoY - 0.02, pZ, 0.1, 0, 0));
-  // Right arm reaching forward toward bench
-  g.add(cyl(armR, armR, armLen, 8, skinMat, pX + 0.18, torsoY + 0.02, pZ - 0.12, 0.9, 0, 0));
-  // Right hand (sphere at end of reaching arm)
-  g.add(sph(0.03, skinMat, pX + 0.18, torsoY - 0.08, pZ - 0.28));
-
-  // ── Head ──
-  const headY = torsoY + 0.3;
-  g.add(sph(0.09, skinMat, pX, headY, pZ));
-
-  // ── Neck ──
-  g.add(cyl(0.035, 0.035, 0.06, 8, skinMat, pX, torsoY + 0.2, pZ));
-
-  // ── Safety glasses ──
-  g.add(box(0.14, 0.02, 0.04, glassesMat, pX, headY + 0.01, pZ - 0.08));
-  // Lens tint
-  g.add(box(0.05, 0.015, 0.005, mat(0x334455, 0.2, 0.3, { transparent: true, opacity: 0.5 }), pX - 0.03, headY + 0.01, pZ - 0.1));
-  g.add(box(0.05, 0.015, 0.005, mat(0x334455, 0.2, 0.3, { transparent: true, opacity: 0.5 }), pX + 0.03, headY + 0.01, pZ - 0.1));
-
-  // ── Hard hat ──
-  g.add(cyl(0.10, 0.10, 0.04, 12, hardHatYellow, pX, headY + 0.09, pZ));
-  g.add(cyl(0.11, 0.09, 0.06, 12, hardHatYellow, pX, headY + 0.11, pZ));
-  // Hat brim
-  g.add(cyl(0.12, 0.12, 0.01, 16, hardHatYellow, pX, headY + 0.08, pZ));
+  // ── Person, facing the bench (−Z) ──
+  const worker = posedHuman(lookFor(2), { left: [-0.16, 0.93, 0.42], right: [0.14, 0.93, 0.46], look: [0, 0.88, 0.6], bend: 0.16 }).group;
+  worker.position.set(pX, 0, pZ);
+  worker.rotation.y = Math.PI;
+  g.add(worker);
 
   // ═══════════════════════════════════
   // ── Workbench ──

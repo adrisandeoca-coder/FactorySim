@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HumanRig, lookFor } from './HumanRig';
 import { StationWorker } from './HumanBehaviour';
+import { humanMaterial } from './HumanMesh';
+import { posedHuman } from './HumanPose';
+import { concreteMap, claddingMap, hazardMap, boardMap } from './HallTextures';
 import { buildWarehouseBay } from '../model-library/warehousing/WarehouseBay';
 import { buildForklift as buildForkliftModel } from '../model-library/material-handling/Forklift';
 
@@ -9,11 +12,13 @@ import { buildForklift as buildForkliftModel } from '../model-library/material-h
  * Building context and scenery around the simulated line, generated from
  * the layout's own bounds (Visual Components / FlexSim look):
  *
- *   always    cell zone with yellow boundary, dark aisle with white arrows,
- *             steel columns on a 10 m grid, back and side walls with windows
- *   scenery   pallet racks, staged pallets, a parked forklift and workers at
- *             stations. Decorative only (not simulated), so it can be
- *             switched off and is only placed where nothing simulated sits.
+ *   always    concrete floor, cell zone with yellow boundary, dark aisle with
+ *             white arrows and a green walkway, steel columns with a crane
+ *             beam, clad walls with windows, gates, doors, trays and pipes
+ *   scenery   pallet racks, staged pallets, a parked forklift, an office, a
+ *             team board with two people, tools and waste bins. Decorative
+ *             only (not simulated), so it can be switched off and is only
+ *             placed where nothing simulated sits.
  *
  * 1 unit = 1 m. The camera looks from +X/+Z, so walls go on the −Z and −X
  * sides and the aisle runs along the +Z side of the line.
@@ -62,10 +67,10 @@ const zoneMat = new THREE.MeshStandardMaterial({ color: 0xd3d9df, roughness: 0.9
 const yellowMat = new THREE.MeshBasicMaterial({ color: 0xe8b800 });
 const aisleMat = new THREE.MeshStandardMaterial({ color: 0x5f6771, roughness: 0.9, metalness: 0 });
 const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f6f8 });
-const columnMat = new THREE.MeshStandardMaterial({ color: 0x5b6169, roughness: 0.55, metalness: 0.35 });
-const wallMat = new THREE.MeshStandardMaterial({ color: 0xf0f3f6, roughness: 0.85, metalness: 0 });
+const columnMat = new THREE.MeshStandardMaterial({ color: 0x7d868f, roughness: 0.55, metalness: 0.3 });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0xe6eaee, roughness: 0.75, metalness: 0.05 });
 const wallBaseMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.8, metalness: 0.1 });
-const windowMat = new THREE.MeshStandardMaterial({ color: 0x8fb3cf, roughness: 0.15, metalness: 0.3 });
+const windowMat = new THREE.MeshStandardMaterial({ color: 0xa9cbe2, roughness: 0.12, metalness: 0.2, emissive: 0xbfdcf0, emissiveIntensity: 0.35 });
 const palletMat = new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.9 });
 const matMat = new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.95 });           // anti-fatigue mat
 const hmiMat = new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.5, metalness: 0.4 });
@@ -74,10 +79,45 @@ const officeMat = new THREE.MeshStandardMaterial({ color: 0xf1f3f5, roughness: 0
 const cartonMat = new THREE.MeshStandardMaterial({ color: 0xc4934a, roughness: 0.95 });
 const binMat = new THREE.MeshStandardMaterial({ color: 0x2f62d0, roughness: 0.6 });
 
+const std = (color: number, roughness = 0.7, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const frameMat = std(0x39424c, 0.5, 0.3);
+const gateMat = std(0x3f6f99, 0.55, 0.25);
+const greenMat = std(0x4f8f6b, 0.85);
+const redMat = std(0xc3252b, 0.5);
+const steelMat = std(0xb3bac1, 0.4, 0.6);
+const airMat = std(0x3d7fb5, 0.45, 0.2);
+const waterMat = std(0x4c9a62, 0.45, 0.2);
+const cabinetMat = std(0xccd0d0, 0.6, 0.1);
+const guardMat = std(0xffffff, 0.6);                                                        // yellow and black
+const boardMat = std(0xffffff, 0.7);
+const signMat = new THREE.MeshStandardMaterial({ color: 0x1f9d57, roughness: 0.5, emissive: 0x1f9d57, emissiveIntensity: 0.35 });
+const leafMat = std(0x47753f, 0.85);
+const yellowPaint = std(0xf0b400, 0.55);
+const tapeMat = std(0xd9c39a, 0.5);
+
+/** Drawings that need a canvas are made on first use (there is none in tests). */
+let dressed = false;
+function dressMaterials() {
+  if (dressed) return;
+  dressed = true;
+  const set = (m: THREE.MeshStandardMaterial, map: THREE.Texture | null, metres: number) => {
+    if (!map) return;
+    m.map = map;
+    m.userData.metres = metres; // one repeat of the drawing, see mergeStatic
+    m.needsUpdate = true;
+  };
+  set(zoneMat, concreteMap(), 6);
+  set(aisleMat, concreteMap(), 6);
+  set(wallMat, claddingMap(), 2);
+  set(guardMat, hazardMap(), 0.4);
+  set(boardMat, boardMap(), 0);
+}
+
 /** Materials shared across rebuilds (never disposed). */
 export const SURROUNDINGS_SHARED_MATS: THREE.Material[] = [
   zoneMat, yellowMat, aisleMat, whiteMat, columnMat, wallMat, wallBaseMat, windowMat, palletMat, cartonMat,
-  matMat, hmiMat, screenMat, officeMat,
+  matMat, hmiMat, screenMat, officeMat, frameMat, gateMat, greenMat, redMat, steelMat, airMat, waterMat,
+  cabinetMat, guardMat, boardMat, signMat, leafMat, binMat, yellowPaint, tapeMat, humanMaterial,
 ];
 
 function slab(w: number, d: number, mat: THREE.Material, x: number, y: number, z: number, h = 0.004) {
@@ -126,56 +166,142 @@ function floorArrow(x: number, z: number, dir: 1 | -1) {
   return g;
 }
 
-/** Steel H-column (two flanges + web) with a base plate. */
+const bx = (g: THREE.Group, m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
+  const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  o.position.set(x, y, z);
+  o.rotation.set(rx, ry, rz);
+  g.add(o);
+  return o;
+};
+const rod = (g: THREE.Group, m: THREE.Material, r: number, len: number, x: number, y: number, z: number, axis: 'x' | 'y' | 'z' = 'y', seg = 12, r2 = r) => {
+  const o = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, len, seg), m);
+  o.position.set(x, y, z);
+  if (axis === 'x') o.rotation.z = Math.PI / 2;
+  if (axis === 'z') o.rotation.x = Math.PI / 2;
+  g.add(o);
+  return o;
+};
+
+/** Steel H-column with base plate, stiffeners, bracket for the crane beam and an impact guard. */
 function column(x: number, z: number, h: number) {
   const g = new THREE.Group();
-  const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.36, h, 0.04), columnMat); f1.position.set(0, h / 2, -0.16);
-  const f2 = f1.clone(); f2.position.z = 0.16;
-  const web = new THREE.Mesh(new THREE.BoxGeometry(0.04, h, 0.32), columnMat); web.position.y = h / 2;
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.03, 0.6), columnMat); base.position.y = 0.015;
-  // Yellow/black impact guard at the foot
-  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.8, 0.46), yellowMat); guard.position.y = 0.4;
-  [f1, f2, web].forEach((m) => { m.castShadow = true; });
-  g.add(f1, f2, web, base, guard);
+  for (const f of [-1, 1]) bx(g, columnMat, 0.3, h, 0.022, 0, h / 2, f * 0.15);
+  bx(g, columnMat, 0.018, h, 0.29, 0, h / 2, 0);
+  bx(g, columnMat, 0.5, 0.03, 0.5, 0, 0.015, 0);
+  for (const y of [1.8, 3.6, 5.2]) bx(g, columnMat, 0.27, 0.014, 0.28, 0, y, 0);
+  bx(g, columnMat, 0.2, 0.26, 0.45, 0, 5.02, 0.36);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) rod(g, steelMat, 0.018, 0.05, sx * 0.2, 0.05, sz * 0.2, 'y', 6);
+  // Guard: striped boards around the foot
+  for (const f of [-1, 1]) { bx(g, guardMat, 0.46, 0.9, 0.03, 0, 0.5, f * 0.215); bx(g, guardMat, 0.03, 0.9, 0.4, f * 0.215, 0.5, 0); }
   g.position.set(x, 0, z);
   return g;
 }
 
-/** Wall run along X (or Z when alongZ) with a window band. */
-function wall(x0: number, x1: number, z: number, h: number, alongZ = false) {
+/**
+ * Wall run along X (or Z when alongZ), clad, with a window band between the
+ * given gates and doors. Gates and doors are at a distance along the wall.
+ */
+function wall(x0: number, x1: number, z: number, h: number, alongZ = false, gates: number[] = [], doors: number[] = []) {
   const g = new THREE.Group();
-  const len = Math.abs(x1 - x0);
-  const mid = (x0 + x1) / 2;
-  const base = new THREE.Mesh(new THREE.BoxGeometry(len, 1.0, 0.2), wallBaseMat); base.position.set(0, 0.5, 0);
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(len, h - 2.6, 0.2), wallMat); upper.position.set(0, 2.6 + (h - 2.6) / 2, 0);
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(len, 0.8, 0.2), wallMat); lower.position.set(0, 1.4, 0);
-  g.add(base, upper, lower);
-  // Window band 1.8–2.6 m with mullions every 2.5 m
-  const win = new THREE.Mesh(new THREE.BoxGeometry(len, 0.8, 0.08), windowMat); win.position.set(0, 2.2, 0);
-  g.add(win);
-  for (let x = -len / 2; x <= len / 2 + 0.01; x += 2.5) {
-    const mull = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.8, 0.22), wallBaseMat);
-    mull.position.set(x, 2.2, 0);
-    g.add(mull);
+  const len = Math.abs(x1 - x0), mid = (x0 + x1) / 2, L0 = -len / 2;
+  const GW = 4, GH = 4.2;
+  bx(g, wallMat, len, h - 1.0, 0.16, 0, 1.0 + (h - 1.0) / 2, 0);
+  bx(g, wallBaseMat, len, 1.0, 0.22, 0, 0.5, 0);
+  bx(g, frameMat, len, 0.05, 0.25, 0, 1.02, 0);
+  bx(g, frameMat, len + 0.1, 0.12, 0.34, 0, h + 0.04, 0);                                     // coping
+  // Windows in groups of two, 2.6–4.2 m, clear of gates and columns
+  for (let u = L0 + 1.2; u + 3.6 < -L0; u += 5) {
+    const c = u + 1.8;
+    if (gates.some((q) => Math.abs(q - c) < GW / 2 + 2.1)) continue;
+    bx(g, windowMat, 3.5, 1.5, 0.05, c, 3.4, 0.07);
+    for (const y of [2.62, 3.4, 4.18]) bx(g, frameMat, 3.6, 0.06, 0.07, c, y, 0.09);
+    for (const dx of [-1.77, -0.6, 0.6, 1.77]) bx(g, frameMat, 0.06, 1.6, 0.07, c + dx, 3.4, 0.09);
+    bx(g, steelMat, 3.7, 0.03, 0.16, c, 2.57, 0.13);
   }
-  g.traverse((o) => { (o as THREE.Mesh).receiveShadow = true; });
+  for (const c of gates) {
+    bx(g, gateMat, GW, GH, 0.08, c, GH / 2, 0.12);
+    for (let y = 0.35; y < GH; y += 0.35) bx(g, frameMat, GW, 0.018, 0.012, c, y, 0.163);
+    for (let k = 0; k < 4; k++) bx(g, windowMat, 0.62, 0.24, 0.02, c - 1.35 + k * 0.9, 1.75, 0.166);
+    for (const e of [-1, 1]) {
+      bx(g, frameMat, 0.16, GH + 0.25, 0.16, c + e * (GW / 2 + 0.08), (GH + 0.25) / 2, 0.14);
+      const post = c + e * (GW / 2 + 0.28);
+      rod(g, yellowPaint, 0.075, 1.1, post, 0.55, 0.55, 'y', 14);
+      for (const y of [0.45, 0.8]) rod(g, hmiMat, 0.077, 0.12, post, y, 0.55, 'y', 14);
+    }
+    bx(g, frameMat, GW + 0.32, 0.4, 0.4, c, GH + 0.2, 0.24);
+    bx(g, cabinetMat, 0.24, 0.36, 0.12, c + GW / 2 + 0.45, 1.4, 0.17);
+    rod(g, redMat, 0.035, 0.04, c + GW / 2 + 0.45, 1.45, 0.24, 'z', 12);
+  }
+  for (const c of doors) {
+    bx(g, frameMat, 1.1, 2.2, 0.08, c, 1.1, 0.12);
+    bx(g, cabinetMat, 0.96, 2.08, 0.06, c, 1.06, 0.145);
+    bx(g, windowMat, 0.3, 0.6, 0.02, c + 0.18, 1.55, 0.176);
+    bx(g, steelMat, 0.7, 0.05, 0.05, c, 1.02, 0.2);
+    bx(g, signMat, 0.62, 0.24, 0.05, c, 2.45, 0.14);
+    // Extinguisher with its sign
+    rod(g, redMat, 0.075, 0.5, c + 0.95, 1.05, 0.24, 'y', 16);
+    rod(g, hmiMat, 0.03, 0.12, c + 0.95, 1.35, 0.24, 'y', 10);
+    bx(g, redMat, 0.24, 0.24, 0.015, c + 0.95, 1.85, 0.13);
+  }
   if (alongZ) { g.rotation.y = Math.PI / 2; g.position.set(z, 0, mid); }
   else g.position.set(mid, 0, z);
   return g;
 }
 
-/** Pallet with a stack of cartons (staged material). */
+/** Cable tray, compressed air and water along a wall, with drops to the floor. */
+function services(x0: number, x1: number, z: number) {
+  const g = new THREE.Group();
+  const len = x1 - x0, mid = (x0 + x1) / 2;
+  for (const d of [0, 0.32]) bx(g, steelMat, len, 0.08, 0.015, mid, 4.75, z + 0.14 + d);
+  bx(g, steelMat, len, 0.012, 0.32, mid, 4.715, z + 0.3);
+  for (const [k, d] of [0.2, 0.26, 0.33, 0.39].entries()) rod(g, k % 2 ? hmiMat : frameMat, 0.022, len, mid, 4.745, z + d, 'x', 6);
+  rod(g, airMat, 0.05, len, mid, 4.45, z + 0.24, 'x', 12);
+  rod(g, waterMat, 0.04, len, mid, 4.45, z + 0.4, 'x', 12);
+  for (let x = x0 + 0.6; x < x1; x += 2.5) { bx(g, frameMat, 0.04, 0.04, 0.42, x, 4.38, z + 0.24); bx(g, frameMat, 0.04, 0.4, 0.04, x, 4.56, z + 0.1); }
+  for (let x = x0 + 4.4; x < x1 - 1; x += 10) {
+    rod(g, airMat, 0.03, 3.2, x, 2.85, z + 0.24, 'y', 10);
+    bx(g, steelMat, 0.14, 0.24, 0.12, x, 1.35, z + 0.24);
+    rod(g, steelMat, 0.035, 0.12, x, 1.18, z + 0.24, 'y', 12);
+  }
+  return g;
+}
+
+/** Row of control cabinets */
+function cabinets(x: number, z: number, n: number) {
+  const g = new THREE.Group();
+  bx(g, frameMat, n * 0.8, 0.1, 0.5, 0, 0.05, 0);
+  for (let i = 0; i < n; i++) {
+    const cx = (i - (n - 1) / 2) * 0.8;
+    bx(g, cabinetMat, 0.785, 2.0, 0.5, cx, 1.1, 0);
+    bx(g, frameMat, 0.03, 0.2, 0.03, cx + 0.31, 1.15, 0.265);
+    for (let k = 0; k < 4; k++) bx(g, frameMat, 0.3, 0.012, 0.01, cx, 0.35 + k * 0.05, 0.252);
+    if (i === 0) { bx(g, screenMat, 0.3, 0.2, 0.012, cx, 1.55, 0.254); rod(g, redMat, 0.03, 0.03, cx - 0.1, 1.33, 0.265, 'z', 10); }
+    else bx(g, yellowPaint, 0.12, 0.1, 0.004, cx, 1.6, 0.252);
+  }
+  g.position.set(x, 0, z);
+  return g;
+}
+
+/** EUR pallet: three runners, blocks and five deck boards */
+function pallet(g: THREE.Group, y = 0) {
+  for (const z of [-0.35, 0, 0.35]) { bx(g, palletMat, 1.2, 0.022, 0.1, 0, y + 0.011, z); for (const x of [-0.53, 0, 0.53]) bx(g, palletMat, 0.14, 0.078, 0.1, x, y + 0.061, z); }
+  for (const x of [-0.53, 0, 0.53]) bx(g, palletMat, 0.14, 0.022, 0.8, x, y + 0.111, 0);
+  for (const z of [-0.33, -0.165, 0, 0.165, 0.33]) bx(g, palletMat, 1.2, 0.022, 0.13, 0, y + 0.133, z);
+}
+
+/** Pallet with a stack of cartons (staged material) in a marked bay. */
 function stagedPallet(x: number, z: number, layers: number) {
   const g = new THREE.Group();
-  const p = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.144, 0.8), palletMat); p.position.y = 0.072; g.add(p);
+  pallet(g);
   for (let l = 0; l < layers; l++) {
-    for (const dx of [-0.3, 0.3]) for (const dz of [-0.2, 0.2]) {
-      const c = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.3, 0.37), cartonMat);
-      c.position.set(dx, 0.144 + 0.15 + l * 0.3, dz);
-      c.castShadow = true;
-      g.add(c);
+    for (const dx of [-0.295, 0.295]) for (const dz of [-0.195, 0.195]) {
+      const y = 0.144 + 0.15 + l * 0.302;
+      bx(g, cartonMat, 0.58, 0.295, 0.38, dx, y, dz);
+      bx(g, tapeMat, 0.582, 0.297, 0.05, dx, y, dz);
+      bx(g, whiteMat, 0.12, 0.08, 0.002, dx + 0.15, y - 0.03, dz + 0.191);
     }
   }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { g.add(slab(0.25, 0.05, yellowMat, sx * 0.6, 0.006, sz * 0.5)); g.add(slab(0.05, 0.25, yellowMat, sx * 0.7, 0.006, sz * 0.4)); }
   g.position.set(x, 0, z);
   return g;
 }
@@ -211,19 +337,77 @@ function workstation(x: number, z: number, faceX: number, faceZ: number) {
   return g;
 }
 
-/** Shop-floor office (white block, window band, door). */
+/** Shop-floor office: plinth, posts, glazed front and side, flat roof with an air unit. */
 function office(x: number, z: number, w: number, d: number) {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, 3, d), officeMat);
-  body.position.y = 1.5;
-  body.castShadow = true;
-  g.add(body);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.9, d + 0.02), windowMat);
-  band.position.y = 1.9;
-  g.add(band);
-  const door = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.1, 0.04), wallBaseMat);
-  door.position.set(w * 0.3, 1.05, d / 2 + 0.01);
-  g.add(door);
+  const H = 2.9;
+  bx(g, officeMat, w, 0.95, d, 0, 0.475, 0);
+  bx(g, officeMat, w, 0.55, d, 0, H - 0.275, 0);
+  bx(g, frameMat, w + 0.3, 0.12, d + 0.3, 0, H + 0.06, 0);
+  bx(g, windowMat, w - 0.1, 1.4, d - 0.1, 0, 1.65, 0);
+  for (let k = 0; k <= 4; k++) bx(g, frameMat, 0.07, 1.42, 0.07, -w / 2 + 0.03 + (k * (w - 0.06)) / 4, 1.65, d / 2 - 0.03);
+  for (let k = 0; k <= 3; k++) bx(g, frameMat, 0.07, 1.42, 0.07, w / 2 - 0.03, 1.65, -d / 2 + 0.03 + (k * (d - 0.06)) / 3);
+  bx(g, frameMat, 1.02, 2.15, 0.05, w * 0.3, 1.075, d / 2 + 0.01);
+  bx(g, gateMat, 0.9, 2.05, 0.05, w * 0.3, 1.03, d / 2 + 0.025);
+  bx(g, steelMat, 0.12, 0.03, 0.05, w * 0.3 - 0.35, 1.02, d / 2 + 0.07);
+  bx(g, cabinetMat, 1.1, 0.5, 0.8, -w * 0.25, H + 0.37, -d * 0.15);
+  rod(g, hmiMat, 0.28, 0.02, -w * 0.25, H + 0.63, -d * 0.15, 'y', 24);
+  g.position.set(x, 0, z);
+  return g;
+}
+
+/** Team board on wheels with a morning meeting: two people, one pointing. */
+function teamBoard(x: number, z: number) {
+  const g = new THREE.Group();
+  bx(g, frameMat, 2.5, 1.35, 0.04, 0, 1.45, 0);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.25), boardMat);
+  face.position.set(0, 1.45, 0.022);
+  g.add(face);
+  for (const e of [-1, 1]) { bx(g, steelMat, 0.05, 1.95, 0.05, e * 1.22, 1.05, -0.03); bx(g, steelMat, 0.05, 0.05, 0.7, e * 1.22, 0.1, 0); for (const f of [-1, 1]) rod(g, hmiMat, 0.05, 0.03, e * 1.22, 0.05, f * 0.32, 'x', 12); }
+  const lead = posedHuman({ shirt: 0xe4e8ec, trousers: 0x2c3442, skin: 0xe8c3a0, hair: 0x6b4423, hairStyle: 'bun', shoes: 0x2b2622, vest: true, build: 0.95 }, { left: [-0.42, 1.42, 0.42], look: [0.7, 1.5, 0.4], stepL: 0.05 }).group;
+  lead.position.set(0.55, 0, 0.75); lead.rotation.y = Math.PI * 0.86;
+  const other = posedHuman({ shirt: 0x34495f, trousers: 0x4a5057, skin: 0x8d5a3b, hair: 0x15100c, hairStyle: 'short', shoes: 0x2b2622, glasses: true, beard: true, build: 1.0 }, { left: [-0.12, 1.12, 0.24], right: [0.13, 1.1, 0.24], look: [0.2, 1.45, 1] }).group;
+  other.position.set(-0.55, 0, 1.15); other.rotation.y = Math.PI * 1.03;
+  g.add(lead, other);
+  g.position.set(x, 0, z);
+  return g;
+}
+
+/** Tool trolley, sorted waste bins and a plant: the small things of a kept shop floor. */
+function toolTrolley(x: number, z: number) {
+  const g = new THREE.Group();
+  bx(g, gateMat, 0.75, 0.75, 0.48, 0, 0.55, 0);
+  for (let k = 0; k < 5; k++) { bx(g, airMat, 0.69, 0.12, 0.02, 0, 0.28 + k * 0.138, 0.245); bx(g, steelMat, 0.5, 0.015, 0.02, 0, 0.32 + k * 0.138, 0.262); }
+  bx(g, hmiMat, 0.77, 0.03, 0.5, 0, 0.94, 0);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) rod(g, hmiMat, 0.06, 0.04, sx * 0.3, 0.06, sz * 0.18, 'x', 14);
+  rod(g, steelMat, 0.013, 0.5, 0.42, 0.88, 0, 'z', 8);
+  bx(g, steelMat, 0.2, 0.02, 0.03, -0.15, 0.965, 0.05, 0, 0.5); bx(g, redMat, 0.12, 0.03, 0.035, 0.12, 0.97, -0.05, 0, -0.3);
+  g.position.set(x, 0, z);
+  return g;
+}
+function wasteBins(x: number, z: number) {
+  const g = new THREE.Group();
+  [airMat, waterMat, yellowPaint].forEach((lid, k) => {
+    const cx = (k - 1) * 0.62;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.3, 0.85, 4, 1).rotateY(Math.PI / 4), frameMat);
+    body.scale.z = 1.1; body.position.set(cx, 0.52, 0); g.add(body);
+    bx(g, lid, 0.56, 0.06, 0.62, cx, 0.98, 0.01, 0.06); bx(g, lid, 0.24, 0.24, 0.01, cx, 0.62, 0.285, -0.08);
+    for (const e of [-1, 1]) rod(g, hmiMat, 0.09, 0.04, cx + e * 0.21, 0.09, -0.24, 'x', 14);
+  });
+  g.position.set(x, 0, z);
+  return g;
+}
+function plant(x: number, z: number) {
+  const g = new THREE.Group();
+  rod(g, officeMat, 0.18, 0.42, 0, 0.21, 0, 'y', 18, 0.24);
+  for (let k = 0; k < 11; k++) {
+    const a = k * 2.4, t = 0.25 + (k % 4) * 0.13;
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.5, 7, 5), leafMat);
+    leaf.scale.set(0.12, 0.62, 0.03);
+    leaf.position.set(Math.cos(a) * t * 0.42, 0.72 + (k % 3) * 0.1, Math.sin(a) * t * 0.42);
+    leaf.rotation.set(Math.sin(a) * t, -a, -Math.cos(a) * t, 'YXZ');
+    g.add(leaf);
+  }
   g.position.set(x, 0, z);
   return g;
 }
@@ -265,6 +449,7 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
   const root = new THREE.Group();
   root.name = '_surroundings';
   if (info.nodes.length === 0) return root;
+  dressMaterials();
   const { rects, bounds } = occupancy(info);
   const M = 2.0; // margin around the cell
   const cx0 = bounds.x0 - M, cx1 = bounds.x1 + M;
@@ -296,10 +481,26 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
     if (!inYard(x + 2.4, x + 3.6)) root.add(floorArrow(x + 3, az + aW / 4, -1));
   }
 
+  // Green walkway between the cell and the aisle side, with a zebra crossing to the far side
+  const gz = az + aW / 2 + 0.95;
+  for (const [a, b] of splitX(ax0, ax1, holes)) {
+    root.add(slab(b - a, 1.2, greenMat, (a + b) / 2, 0.003, gz));
+    for (const e of [-0.6, 0.6]) root.add(slab(b - a, 0.07, whiteMat, (a + b) / 2, 0.006, gz + e));
+  }
+  const zx = cx0 + W * 0.36;
+  if (!inYard(zx - 1.5, zx + 1.5)) for (let k = 0; k < 6; k++) root.add(slab(1.8, 0.28, whiteMat, zx, 0.0065, az - aW / 2 + 0.38 + k * 0.49));
+
   // ── Walls on the far sides (camera looks from +X/+Z) ──
   const wz = cz0 - 3.5, wx = cx0 - 4.5, wh = 6;
-  root.add(wall(wx, ax1, wz, wh));
-  root.add(wall(wz, az + aW / 2 + 2, wx, wh, true));
+  const backLen = ax1 - wx, sideLen = az + aW / 2 + 2 - wz;
+  const mx = (wx + ax1) / 2, colX: number[] = [];
+  for (let x = Math.ceil((wx + 1) / 10) * 10; x < ax1; x += 10) colX.push(x);
+  // Gate and door near the outbound end, not behind a column; the side wall has its gate where the aisle ends
+  const clear = (x: number, half: number) => { const c = colX.find((q) => Math.abs(q - x) < half); return c === undefined ? x : c - half; };
+  const gateX = clear(ax1 - 3.6, 2.9), doorX = clear(gateX - 3.9, 1.6), big = backLen > 16;
+  root.add(wall(wx, ax1, wz, wh, false, big ? [gateX - mx] : [], big ? [doorX - mx] : []));
+  root.add(wall(wz, az + aW / 2 + 2, wx, wh, true, [-(az - (wz + sideLen / 2))], []));
+  root.add(services(wx + 0.3, ax1 - 0.2, wz));
   // Front and right walls cut away to 1 m, so the inside stays visible (as in layout tools)
   const fz = az + aW / 2 + 2, fx = ax1;
   for (const [a, b] of splitX(wx, fx, holes)) {
@@ -313,8 +514,16 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
 
   // ── Columns on a 10 m grid: one row in front of the back wall, one along the aisle's far edge ──
   const colH = 6.5;
-  for (let x = Math.ceil((wx + 1) / 10) * 10; x < ax1; x += 10) {
-    root.add(column(x, wz + 0.6, colH)); // back row only: a front row would hide the line
+  for (const x of colX) {
+    root.add(column(x, wz + 0.75, colH)); // back row only: a front row would hide the line
+    rects.push({ x0: x - 0.4, x1: x + 0.4, z0: wz, z1: wz + 1.1 });
+  }
+  { // Crane beam on the column brackets
+    const beam = new THREE.Group(), len = ax1 - wx - 0.4, m = (wx + ax1) / 2, bz = wz + 1.15;
+    for (const y of [5.17, 5.55]) bx(beam, yellowPaint, len, 0.025, 0.22, m, y, bz);
+    bx(beam, yellowPaint, len, 0.38, 0.018, m, 5.36, bz);
+    bx(beam, steelMat, len, 0.05, 0.06, m, 5.59, bz);
+    root.add(beam);
   }
 
   // ── Operator positions at staffed machines: mat + HMI (equipment, always shown) ──
@@ -349,8 +558,11 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
     const free = (r: Rect) => !rects.some((o) => overlaps(r, o));
     const place = (r: Rect) => { rects.push(r); };
 
+    // Keep the back gate and door clear
+    if (big) rects.push({ x0: doorX - 0.9, x1: ax1, z0: wz, z1: wz + 1.8 });
+
     // Pallet racks against the back wall, starting at the infeed end
-    const rackZ = wz + 1.6;
+    const rackZ = wz + 1.95;
     let racks = 0;
     for (let x = wx + 2; x < cx1 && racks < 4; x += 3.0) {
       const r = { x0: x - 1.4, x1: x + 1.4, z0: rackZ - 0.9, z1: rackZ + 0.9 };
@@ -394,6 +606,21 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
       const r = { x0: ox - ow / 2, x1: ox + ow / 2, z0: oz - od / 2, z1: oz + od / 2 };
       if (free(r)) { root.add(office(ox, oz, ow, od)); place(r); }
     }
+
+    // Cabinets, tools, bins, a team board and plants in the free strip behind the line
+    const strip = (w: number, d: number, make: (x: number, z: number) => THREE.Group, zc = wz + 1.35, from = wx + 1, to = ax1 - 1) => {
+      for (let x = from + w / 2; x + w / 2 < to; x += 0.4) {
+        const r = { x0: x - w / 2 - 0.25, x1: x + w / 2 + 0.25, z0: zc - d / 2, z1: zc + d / 2 };
+        if (!free(r)) continue;
+        root.add(make(x, zc)); place(r);
+        return;
+      }
+    };
+    strip(2.4, 0.6, (x, z) => cabinets(x, z, 3));
+    strip(2.6, 2.0, teamBoard, wz + 1.9);
+    strip(1.9, 0.7, wasteBins);
+    strip(0.8, 0.6, toolTrolley);
+    strip(0.6, 0.6, plant);
   }
 
   // People move: keep them out of the static merge (and their shared geometry out of its dispose)
@@ -404,7 +631,7 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
   return out;
 }
 
-const NO_SHADOW = new Set<THREE.Material>([zoneMat, yellowMat, aisleMat, whiteMat]);
+const NO_SHADOW = new Set<THREE.Material>([zoneMat, yellowMat, aisleMat, whiteMat, greenMat, boardMat]);
 
 /**
  * Everything here is static, so bake it into one mesh per material: a few
@@ -418,9 +645,21 @@ function mergeStatic(root: THREE.Group): THREE.Group {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || Array.isArray(mesh.material)) return;
     const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    for (const name of Object.keys(g.attributes)) {
+      if (name === 'position' || name === 'normal' || (name === 'color' && mat.vertexColors) || (name === 'uv' && mat.map)) continue;
+      g.deleteAttribute(name);
+    }
     if (!g.attributes.normal) g.computeVertexNormals();
     g.applyMatrix4(mesh.matrixWorld);
+    // Repeating drawings are laid out in metres in the hall, so joints line up across parts
+    if (mat.map && mat.userData.metres) {
+      const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, k = 1 / mat.userData.metres;
+      for (let i = 0; i < p.count; i++) {
+        const up = Math.abs(n.getY(i)) > 0.7, side = Math.abs(n.getX(i)) > 0.7;
+        uv.setXY(i, (side ? p.getZ(i) : p.getX(i)) * k, (up ? p.getZ(i) : p.getY(i)) * k);
+      }
+    }
     const list = byMat.get(mesh.material) ?? [];
     list.push(g);
     byMat.set(mesh.material, list);

@@ -4,7 +4,8 @@ import { createStatusLight } from '../shared/helpers';
 
 /**
  * Detailed machines from FabKit (https://fabkit.dev, CC BY 4.0), simplified
- * for real-time use: see src/assets/fabkit/README.md. Each file is its own
+ * for real-time use (src/assets/fabkit/README.md), and FactorySim's own
+ * machines in the same format (src/assets/ownkit/README.md). Each file is its own
  * chunk, loaded the first time a model contains that machine. Until then the
  * built-in machine stands in.
  */
@@ -21,8 +22,21 @@ export const FABKIT_BY_LIBRARY_ID: Record<string, string> = {
   'inspection-table': 'cmm',
 };
 
+/** Model-library id → FactorySim's own machine in src/assets/ownkit (same file contract) */
+export const OWN_BY_LIBRARY_ID: Record<string, string> = {
+  'laser-cutter': 'laser-cutter',
+  'injection-molder': 'injection-molder',
+  'die-casting-machine': 'die-casting-machine',
+  'paint-booth': 'paint-booth',
+  workbench: 'assembly-bench',
+  'printer-3d': 'printer-3d',
+};
+
+/** Every library model that has a detailed machine */
+export const DETAILED_BY_LIBRARY_ID: Record<string, string> = { ...FABKIT_BY_LIBRARY_ID, ...OWN_BY_LIBRARY_ID };
+
 // Inlined as data URLs: the desktop app runs from file://, where fetch is blocked
-const FILES = import.meta.glob<string>('../../../../assets/fabkit/*.glb', { query: '?inline', import: 'default' });
+const FILES = import.meta.glob<string>(['../../../../assets/fabkit/*.glb', '../../../../assets/ownkit/*.glb'], { query: '?inline', import: 'default' });
 
 interface Template { scene: THREE.Group; clip: THREE.AnimationClip | null; size: THREE.Vector3 }
 const templates = new Map<string, Template>();
