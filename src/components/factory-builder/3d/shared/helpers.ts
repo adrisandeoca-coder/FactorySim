@@ -90,12 +90,12 @@ export function createStatusLight(x = 0, y = 0, z = 0): THREE.Group {
 /** Set status lamp colors based on state */
 export function setStatusLampState(group: THREE.Group, state: string) {
   const colors: Record<string, { green: number; yellow: number; red: number; emG: number; emY: number; emR: number }> = {
-    processing:  { green: 0x00ff80, yellow: 0x443300, red: 0x440000, emG: 1.5, emY: 0, emR: 0 },
-    starved:     { green: 0x004400, yellow: 0xffcc00, red: 0x440000, emG: 0, emY: 1.5, emR: 0 },
-    blocked:     { green: 0x004400, yellow: 0x443300, red: 0xff2222, emG: 0, emY: 0, emR: 1.5 },
+    processing:  { green: 0x00ff80, yellow: 0x443300, red: 0x440000, emG: 2.2, emY: 0, emR: 0 },
+    starved:     { green: 0x004400, yellow: 0xffcc00, red: 0x440000, emG: 0, emY: 2.0, emR: 0 },
+    blocked:     { green: 0x004400, yellow: 0x443300, red: 0xff2222, emG: 0, emY: 0, emR: 2.2 },
     idle:        { green: 0x004400, yellow: 0x443300, red: 0x440000, emG: 0, emY: 0, emR: 0 },
-    failed:      { green: 0x004400, yellow: 0x443300, red: 0xff0000, emG: 0, emY: 0, emR: 2.0 },
-    setup:       { green: 0x004400, yellow: 0xffaa00, red: 0x440000, emG: 0, emY: 1.0, emR: 0 },
+    failed:      { green: 0x004400, yellow: 0x443300, red: 0xff0000, emG: 0, emY: 0, emR: 2.6 },
+    setup:       { green: 0x004400, yellow: 0xffaa00, red: 0x440000, emG: 0, emY: 1.6, emR: 0 },
     off_shift:   { green: 0x004400, yellow: 0x443300, red: 0x440000, emG: 0, emY: 0, emR: 0 },
     batch_wait:  { green: 0x004400, yellow: 0xffcc00, red: 0x440000, emG: 0, emY: 0.8, emR: 0 },
   };

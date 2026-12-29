@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setSurface } from './SurfaceShader';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HumanRig, lookFor } from './HumanRig';
 import { StationWorker } from './HumanBehaviour';
@@ -97,6 +98,47 @@ const leafMat = std(0x47753f, 0.85);
 const yellowPaint = std(0xf0b400, 0.55);
 const tapeMat = std(0xd9c39a, 0.5);
 
+for (const m of [zoneMat, aisleMat, greenMat]) setSurface(m, 'concrete');
+setSurface(cabinetMat, 'sheet');
+setSurface(leafMat, 'plastic');
+setSurface(humanMaterial, 'skin');
+
+/** Daylight falling in through the windows: hazy sheets that fade towards the floor */
+const shaftMat = new THREE.MeshBasicMaterial({
+  color: 0xfff3d8, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+});
+
+function shaftMap(): THREE.Texture | null {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const x = c.getContext('2d');
+  if (!x) return null;
+  const px = x.createImageData(128, 128);
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+    const u = i / 127, v = j / 127; // v: 0 at the window, 1 on the floor
+    const edge = Math.min(1, Math.min(u, 1 - u) * 5);
+    const pane = 0.75 + 0.25 * Math.cos(u * Math.PI * 6); // shade of the window bars
+    const k = edge * edge * (3 - 2 * edge) * Math.pow(1 - v, 1.3) * pane * Math.min(1, v * 12);
+    px.data.set([255, 255, 255, Math.round(255 * k)], (j * 128 + i) * 4);
+  }
+  x.putImageData(px, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** One window's light, from the glass down to the floor inside. */
+function shaft(g: THREE.Group, c: number) {
+  const reach = 5.2, y0 = 4.1;
+  for (const drop of [0, 0.75, 1.5]) {
+    const top = y0 - drop, out = reach * (top / y0);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(3.4, Math.hypot(top, out)), shaftMat);
+    m.rotation.x = -Math.atan2(out, top);
+    m.position.set(c, top / 2 + 0.02, 0.12 + out / 2);
+    g.add(m);
+  }
+}
+
 /** Drawings that need a canvas are made on first use (there is none in tests). */
 let dressed = false;
 function dressMaterials() {
@@ -113,13 +155,15 @@ function dressMaterials() {
   set(wallMat, claddingMap(), 2);
   set(guardMat, hazardMap(), 0.4);
   set(boardMat, boardMap(), 0);
+  shaftMat.map = shaftMap();
+  shaftMat.needsUpdate = true;
 }
 
 /** Materials shared across rebuilds (never disposed). */
 export const SURROUNDINGS_SHARED_MATS: THREE.Material[] = [
   zoneMat, yellowMat, aisleMat, whiteMat, columnMat, wallMat, wallBaseMat, windowMat, palletMat, cartonMat,
   matMat, hmiMat, screenMat, officeMat, frameMat, gateMat, greenMat, redMat, steelMat, airMat, waterMat,
-  cabinetMat, guardMat, boardMat, signMat, leafMat, binMat, yellowPaint, tapeMat, humanMaterial,
+  cabinetMat, guardMat, boardMat, signMat, leafMat, binMat, yellowPaint, tapeMat, humanMaterial, shaftMat,
 ];
 
 function slab(w: number, d: number, mat: THREE.Material, x: number, y: number, z: number, h = 0.004) {
@@ -219,6 +263,7 @@ function wall(x0: number, x1: number, z: number, h: number, alongZ = false, gate
     for (const y of [2.62, 3.4, 4.18]) bx(g, frameMat, 3.6, 0.06, 0.07, c, y, 0.09);
     for (const dx of [-1.77, -0.6, 0.6, 1.77]) bx(g, frameMat, 0.06, 1.6, 0.07, c + dx, 3.4, 0.09);
     bx(g, steelMat, 3.7, 0.03, 0.16, c, 2.57, 0.13);
+    shaft(g, c);
   }
   for (const c of gates) {
     bx(g, gateMat, GW, GH, 0.08, c, GH / 2, 0.12);
@@ -634,7 +679,7 @@ export function buildSurroundings(info: LayoutInfo, opts: { scenery: boolean }):
   return out;
 }
 
-const NO_SHADOW = new Set<THREE.Material>([zoneMat, yellowMat, aisleMat, whiteMat, greenMat, boardMat]);
+const NO_SHADOW = new Set<THREE.Material>([zoneMat, yellowMat, aisleMat, whiteMat, greenMat, boardMat, shaftMat]);
 
 /**
  * Everything here is static, so bake it into one mesh per material: a few
@@ -676,7 +721,7 @@ function mergeStatic(root: THREE.Group): THREE.Group {
     geos.forEach((g) => g.dispose());
     if (!merged) return;
     const mesh = new THREE.Mesh(merged, mat);
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = mat !== shaftMat;
     mesh.castShadow = !NO_SHADOW.has(mat);
     mesh.raycast = () => {};
     out.add(mesh);

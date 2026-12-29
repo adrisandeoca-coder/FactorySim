@@ -20,6 +20,9 @@ import { t } from '../../../i18n';
 import { HumanRig, lookFor } from './shared/HumanRig';
 import { PartAnimator, type CarrierKind, type Lane } from './shared/PartAnimator';
 import { pathLength, samplePolyline } from './shared/Polyline';
+import { installSurfaceShader, setSurface } from './shared/SurfaceShader';
+import type { HighQuality } from './shared/HighQuality';
+import { QualityGovernor } from './shared/QualityGovernor';
 import { floorRoute, corners, pathIsClear, rectOf, separate, type Rect, type Stop } from './shared/FloorRoute';
 import { useIsPhone, isPhoneNow } from '../../../hooks/useIsPhone';
 import { buildSurroundings, frameLayout, layoutExtent, SURROUNDINGS_SHARED_MATS, type LayoutInfo } from './shared/Surroundings';
@@ -72,6 +75,9 @@ const LABEL_SCALE: [number, number] = [0.16, 0.04];
 const STATS_SCALE: [number, number] = [0.15, 0.0375];
 
 /** Sharp on small views (phones), capped on large ones to hold the frame rate. */
+/** Remembers that this computer was too slow for the expensive 3D effects */
+const SLOW_3D = 'factorysim-3d-slow';
+
 const maxPixelRatio = (w: number, h: number) => Math.min(window.devicePixelRatio, w * h < 400_000 ? 2 : 1.5);
 
 /** Screen height of a label's canvas in CSS pixels (its text is about 3/8 of that). */
@@ -742,7 +748,8 @@ function wireMeshTexture(): THREE.Texture {
   t.anisotropy = 4;
   return t;
 }
-const WELD_SCREEN_MAT = new THREE.MeshStandardMaterial({ color: 0xe8641a, roughness: 0.6, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+const WELD_SCREEN_MAT = new THREE.MeshStandardMaterial({ color: 0xf08420, roughness: 0.6, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+setSurface(WELD_SCREEN_MAT, 'plastic');
 const FENCE_MESH_MAT = new THREE.MeshStandardMaterial({ color: 0x4e5560, map: wireMeshTexture(), metalness: 0.4, roughness: 0.5, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
 SHARED_MATS.add(FENCE_POST_MAT); SHARED_MATS.add(FENCE_MESH_MAT);
 
@@ -1208,6 +1215,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
     floorPaths: THREE.Group[];
     // Enhanced 3D animation systems
     postProcessing: PostProcessingPipeline | null;
+    highQuality: HighQuality | null;
     dynamicLighting: DynamicLightingManager | null;
     conveyorAnimation: ConveyorAnimationManager | null;
     vehicleAnimation: VehicleAnimationManager | null;
@@ -1283,11 +1291,13 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
     // a frame budget a laptop iGPU can hold. Previously: PCFSoft shadows, 15+
     // dynamic lights, SSAO + bloom at devicePixelRatio 2 — which froze the
     // whole app for ~1 min on open and stalled the replay.
+    if (!isPhoneNow() && useAppStore.getState().visualQuality !== 'fast'
+      && (useAppStore.getState().visualQuality === 'high' || localStorage.getItem(SLOW_3D) !== '1')) installSurfaceShader();
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setSize(width, height);
     renderer.setPixelRatio(maxPixelRatio(width, height));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap; // soft; radius below
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -1340,7 +1350,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
     dir.shadow.camera.far = 80;
     dir.shadow.bias = -0.0002;
     dir.shadow.normalBias = 0.03;
-    dir.shadow.radius = 3;
+    dir.shadow.radius = 4;
     scene.add(dir, dir.target);
 
     // Fill light
@@ -1358,6 +1368,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
     const groundGeo = new THREE.PlaneGeometry(100, 100);
     const groundMat = new THREE.MeshStandardMaterial({ color: 0xbcc2c9, roughness: 0.85, metalness: 0.0 });
     const ground = new THREE.Mesh(groundGeo, groundMat);
+    setSurface(groundMat, 'concrete');
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     ground.name = '_ground';
@@ -1434,6 +1445,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
       floorPaths: [] as THREE.Group[],
       // Enhanced animation systems (initialized below)
       postProcessing: null as PostProcessingPipeline | null,
+      highQuality: null as HighQuality | null,
       dynamicLighting: null as DynamicLightingManager | null,
       conveyorAnimation: null as ConveyorAnimationManager | null,
       vehicleAnimation: null as VehicleAnimationManager | null,
@@ -1467,9 +1479,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
     // ── Initialize enhanced 3D systems ───────────────────────────────────────
 
     // Post-processing pipeline (Bloom + SSAO + Tone Mapping + Vignette + SMAA)
-    // Post-processing (SSAO + bloom + SMAA) disabled: SSAO alone costs more
-    // than the scene on integrated GPUs, and bloom made labels glow/blur.
-    // Re-enable with: new PostProcessingPipeline(renderer, scene, camera)
+    // Replaced by HighQuality, which only runs where it keeps up
     state.postProcessing = null;
     void PostProcessingPipeline;
 
@@ -1552,6 +1562,25 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
 
     // Animation loop
     let frameCount = 0;
+    // Ambient occlusion, bloom and floor reflections: only where they run smoothly
+    const governor = new QualityGovernor(isPhoneNow() ? 'fast' : useAppStore.getState().visualQuality, localStorage.getItem(SLOW_3D) === '1',
+      () => localStorage.setItem(SLOW_3D, '1'));
+    const stopQuality = useAppStore.subscribe((a) => { if (!isPhoneNow()) governor.set(a.visualQuality); });
+    const setHighQuality = async (on: boolean) => {
+      if (!on) { state.highQuality?.dispose(); state.highQuality = null; return; }
+      try {
+        const { HighQuality } = await import('./shared/HighQuality');
+        if (sceneRef.current !== state || governor.quality === 'fast' || state.highQuality) return;
+        const hq = new HighQuality(renderer, scene, camera, container.clientWidth || width, container.clientHeight || height);
+        if (state.layoutInfo) { const x = layoutExtent(state.layoutInfo); hq.setArea(x.x, x.z, x.r); }
+        state.highQuality = hq;
+        await hq.prepare();
+      } catch (e) {
+        console.warn('Detailed 3D effects are not available here:', e);
+        state.highQuality?.dispose();
+        state.highQuality = null;
+      }
+    };
     let motionTime = 0, swayTime = 0, slowSum = 0, slowN = 0;
     const calm = reducedMotion();
     const UP = new THREE.Vector3(0, 1, 0);
@@ -1573,10 +1602,15 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
       const elapsed = motionTime;
 
       // Slow device: draw fewer pixels rather than fewer frames
+      const verdict = governor.frame(dt, !!state.highQuality?.ready);
+      if (verdict) void setHighQuality(verdict === 'on');
       if (dt < 1) { slowSum += dt; slowN++; }
       if (slowN >= 45) {
         const ratio = renderer.getPixelRatio();
-        if (slowSum / slowN > 0.045 && ratio > 1) renderer.setPixelRatio(Math.max(1, ratio - 0.5));
+        if (slowSum / slowN > 0.045 && ratio > 1) {
+          renderer.setPixelRatio(Math.max(1, ratio - 0.5));
+          state.highQuality?.setSize(container!.clientWidth, container!.clientHeight);
+        }
         slowSum = 0; slowN = 0;
       }
 
@@ -2416,7 +2450,9 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
       }
 
       // ── Render with post-processing or fallback ────────────────────
-      if (state.postProcessing) {
+      if (state.highQuality?.ready) {
+        state.highQuality.render();
+      } else if (state.postProcessing) {
         state.postProcessing.render();
       } else {
         renderer.render(scene, camera);
@@ -2443,6 +2479,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
         if (state.framed && !state.userMovedCamera && Math.abs(camera.aspect - prevAspect) / prevAspect > 0.05) {
           frameView(state, 'jump');
         }
+        state.highQuality?.setSize(w, h);
         if (state.postProcessing) {
           state.postProcessing.setSize(w, h);
         }
@@ -2498,6 +2535,9 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
       state.floorPaths = [];
 
       state.animator.dispose();
+      stopQuality();
+      state.highQuality?.dispose();
+      state.highQuality = null;
       state.postProcessing?.dispose();
       state.dynamicLighting?.dispose();
       state.conveyorAnimation?.dispose();
@@ -3078,6 +3118,7 @@ export function Factory3DView({ editable = false }: { editable?: boolean }) {
         grid.geometry = new THREE.GridHelper(size, size, 0xa3aebb, 0xa3aebb).geometry;
         grid.userData.size = size;
       }
+      s.highQuality?.setArea(x.x, x.z, x.r);
       s.dir.target.position.set(x.x, 0, x.z);
       s.dir.position.set(x.x + x.r * 0.7, x.r * 1.15 + 4, x.z + x.r * 0.95);
       const cam = s.dir.shadow.camera;

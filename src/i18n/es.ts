@@ -850,4 +850,8 @@ export const es: Record<string, string> = {
   'Workplace': 'Puesto de trabajo',
   'Air, heat & utilities': 'Aire, calor y servicios',
   'People': 'Personas',
+  "3D quality": "Calidad 3D",
+  "High": "Alta",
+  "Fast": "Rápida",
+  "High adds soft contact shadows, glow and floor reflections. Automatic uses them only if this computer keeps up.": "Alta añade sombras de contacto suaves, brillo y reflejos en el suelo. Automática solo los usa si este ordenador puede con ellos.",
 };

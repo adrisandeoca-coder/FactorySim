@@ -850,4 +850,8 @@ export const sv: Record<string, string> = {
   'Workplace': 'Arbetsplats',
   'Air, heat & utilities': 'Luft, värme och media',
   'People': 'Människor',
+  "3D quality": "3D-kvalitet",
+  "High": "Hög",
+  "Fast": "Snabb",
+  "High adds soft contact shadows, glow and floor reflections. Automatic uses them only if this computer keeps up.": "Hög lägger till mjuka kontaktskuggor, glöd och reflexer i golvet. Automatisk använder dem bara om datorn hinner med.",
 };

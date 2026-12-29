@@ -22,6 +22,9 @@ interface AppState {
   /** Simple mode: guided Build → Run → Compare workflow for shop-floor users.
    *  Hides expert tools (code, plugins, hierarchy, ...) — nothing is removed. */
   simpleMode: boolean;
+  /** Expensive 3D effects: auto tries them and keeps them only if they run smoothly */
+  visualQuality: 'auto' | 'high' | 'fast';
+  setVisualQuality: (q: 'auto' | 'high' | 'fast') => void;
   toasts: Toast[];
 
   // Dashboard widgets
@@ -68,6 +71,8 @@ export const useAppStore = create<AppState>()(
       modelDirty: false,
       sidebarOpen: true,
       simpleMode: true,
+      visualQuality: 'auto',
+      setVisualQuality: (visualQuality) => set({ visualQuality }),
       toasts: [],
       dashboardWidgets: getDefaultDashboardWidgets(),
       isSimulating: false,
@@ -173,6 +178,7 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         sidebarOpen: state.sidebarOpen,
         simpleMode: state.simpleMode,
+        visualQuality: state.visualQuality,
         dashboardWidgets: state.dashboardWidgets,
       }),
       migrate: (persisted: unknown, version: number) => {

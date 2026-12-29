@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setSurface } from './SurfaceShader';
 
 export function mat(color: number, metalness: number, roughness: number, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness, ...opts });
@@ -38,3 +39,8 @@ export const M = {
   pipe:         mat(0x8a94a0, 0.5, 0.35),
   wire:         mat(0x333333, 0.3, 0.6),
 };
+
+// Machine housings are made of sheets; see SurfaceShader
+setSurface(M.bodyGray, 'sheet');
+setSurface(M.bodyDark, 'sheet');
+setSurface(M.skin, 'skin');

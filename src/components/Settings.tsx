@@ -10,7 +10,7 @@ import { downloadLogs } from '../services/logger';
 import { Check, X, ChevronDown, Download } from 'lucide-react';
 
 export function Settings() {
-  const { currentUser, addToast } = useAppStore();
+  const { currentUser, addToast, visualQuality, setVisualQuality } = useAppStore();
   const { defaultOptions, setDefaultOptions } = useSimulationStore();
   const settingsRef = useElementScreenshot('settings-tab');
   const t = useT();
@@ -216,6 +216,18 @@ export function Settings() {
               <option value="dark">{t('Dark')}</option>
               <option value="system">{t('System')}</option>
             </select>
+          </div>
+
+          <div>
+            <label className="input-label" htmlFor="settings-3d">{t('3D quality')}</label>
+            <select id="settings-3d" className="input" value={visualQuality} onChange={(e) => setVisualQuality(e.target.value as typeof visualQuality)}>
+              <option value="auto">{t('Automatic')}</option>
+              <option value="high">{t('High')}</option>
+              <option value="fast">{t('Fast')}</option>
+            </select>
+            <p style={{ fontSize: 11, color: 'var(--text-tertiary)', margin: '4px 0 0' }}>
+              {t('High adds soft contact shadows, glow and floor reflections. Automatic uses them only if this computer keeps up.')}
+            </p>
           </div>
 
           <div>
